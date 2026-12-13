@@ -18,7 +18,8 @@ import path from "node:path";
 import * as THREE from "three";
 import type { Vec2, WorldData } from "@wc/shared";
 import { adjustParkingLotsForSidewalks, connectParkingLotsToRoads } from "../client/src/pavement";
-import { Terrain } from "../client/src/terrain";
+import { A01_GUARD, A01_POLY, Terrain } from "../client/src/terrain";
+import { withA01Access } from "../client/src/a01Access";
 import { buildScene } from "../client/src/world";
 
 const pubDir = path.resolve("client/public");
@@ -102,7 +103,7 @@ function polyOverlapSAT(A: [number, number][], B: [number, number][]): boolean {
 }
 
 async function main() {
-  const world = JSON.parse(fs.readFileSync(path.join(pubDir, "data/world.json"), "utf-8")) as WorldData;
+  const world = withA01Access(JSON.parse(fs.readFileSync(path.join(pubDir, "data/world.json"), "utf-8")) as WorldData);
   const terrain = await Terrain.load("/data/terrain.json");
   const scene = new THREE.Scene();
   buildScene(scene, world, terrain, 1);
@@ -117,6 +118,7 @@ async function main() {
   const belowByMesh: Record<string, { count: number; worstMm: number; sample?: string }> = {};
 
   let steepPathTris = 0;
+  let steepA01 = 0;
   let worstPathSlopeDeg = 0;
   let worstPathSample = "";
 
@@ -204,6 +206,7 @@ async function main() {
 
       if (obj.name === "paths-surfaces" && ny < Math.cos((35 * Math.PI) / 180)) {
         steepPathTris++;
+        if (ptInPoly((vA.x + vB.x + vC.x) / 3, -(vA.z + vB.z + vC.z) / 3, A01_POLY)) steepA01++;
         const deg = (Math.acos(Math.min(1, ny)) * 180) / Math.PI;
         if (deg > worstPathSlopeDeg) {
           worstPathSlopeDeg = deg;
@@ -246,9 +249,7 @@ async function main() {
   );
   let nonFlatLots = 0;
   let worstLotSpread = 0;
-  // A01 (UWP) lots are deliberately tilted planes (terrain.ts A01_MAX_LOT_SLOPE); everywhere else must be horizontal.
-  // Same rule as terrain.ts: a lot with any vertex in A01_GUARD is draped.
-  const A01_GUARD: Vec2[] = [[398, 45], [730, 288], [927, 45], [655, -177]];
+  // As in Terrain.gradePavementTerrain, A01 lots follow smoothed LiDAR.
   for (const lot of renderedParking) {
     const fp = lot.footprint;
     const holes = lot.holes ?? [];
@@ -310,6 +311,7 @@ async function main() {
     if (p.points.length >= 2) accessPts.push(p.points[0], p.points[p.points.length - 1]);
   }
   const splitLevelAdvisories: string[] = [];
+  const a01Elevated: string[] = [];
   for (const b of world.buildings) {
     if ((b.minHeight ?? 0) > 0.5) continue;
     const stats = terrain.footprintStats(b.footprint);
@@ -326,6 +328,7 @@ async function main() {
       }
     }
     if (bestLift > 1.5 && bestPt) {
+      if (ptInPoly(...bestPt, A01_POLY)) a01Elevated.push(b.name ?? b.id);
       splitLevelAdvisories.push(
         `${b.id} (${b.name ?? "unnamed"}) entrance +${bestLift.toFixed(2)}m above minY at E=${bestPt[0].toFixed(1)},N=${bestPt[1].toFixed(1)}`,
       );
@@ -358,6 +361,7 @@ async function main() {
   if (failingPavement === 0) console.log("  All asphalt, paint, paths-surfaces, and parking lots: 0 below terrain.");
 
   console.log(`\nSteep/torn paths-surfaces triangles (>35 deg): ${steepPathTris}${worstPathSample ? ` (worst: ${worstPathSample})` : ""}`);
+  console.log(`A01: ${steepA01} steep path triangles, ${a01Elevated.length} elevated entrances (${a01Elevated.join(", ")})`);
   console.log(`Split-level / elevated entrance advisories (>1.5m above minY): ${splitLevelAdvisories.length}`);
   for (const s of splitLevelAdvisories.slice(0, 10)) console.log(`  - ${s}`);
 

@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { Building, ParkingLot, Vec2, WorldData } from "@wc/shared";
 import type { PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
+import { buildA01Frontage, onA01Approach } from "./a01Frontages";
 import {
   buildDistrictEntrances,
   buildDistrictGrass,
@@ -120,6 +121,7 @@ export function buildLesterColumbiaLandmarks(
 
   for (const b of world.buildings) {
     if (!handledIds.has(b.id)) continue;
+    if (buildA01Frontage(b, buckets, terrain)) continue;
     districtBuildings.push(b);
 
     if (b.id === "w170098021") {
@@ -370,6 +372,7 @@ export function buildLesterColumbiaLandmarks(
     LC_MIN_E, LC_MAX_E, LC_MIN_N, LC_MAX_N,
     1.35, 833451, world, nearBuildings, lcLots, pavement, terrain,
     (e, n) => {
+      if (onA01Approach(e, n)) return true;
       // Avoid overlapping Phillip Corridor & East Campus grass
       if (e < 645 && n < 715) return true;
       if (e < 715 && n < 310) return true;

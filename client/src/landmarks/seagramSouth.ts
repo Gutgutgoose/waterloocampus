@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { Building, ParkingLot, Vec2, WorldData } from "@wc/shared";
 import type { PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
+import { buildA01Frontage, onA01Approach } from "./a01Frontages";
 import {
   addFlatCap,
   addRingWalls,
@@ -89,10 +90,10 @@ function buildWcriHammar(b: Building, buckets: EastBuckets, terrain: Terrain): v
     const isCantileverStair = minH > 1.0;
     buildStyledBuilding(part.footprint, [], {
       wallBucket: "panel",
-      wallColor: isCantileverStair ? 0x3b4d52 : 0xc8ab76,
+      wallColor: isCantileverStair ? 0x44565a : 0xe1c58f,
       accentColor: 0x3b4d52,
       trimColor: 0x424a4e,
-      glassColor: 0x3b5262,
+      glassColor: 0x92adc2,
       roofColor: 0x6a6c70,
       floors: isCantileverStair ? 2 : 4,
       height: Math.max(4.0, topH - minH),
@@ -158,6 +159,7 @@ export function buildSeagramSouthLandmarks(
 
   for (const b of world.buildings) {
     if (!handledIds.has(b.id)) continue;
+    if (buildA01Frontage(b, buckets, terrain)) continue;
     districtBuildings.push(b);
 
     if (b.id === "w102752691") {
@@ -167,58 +169,6 @@ export function buildSeagramSouthLandmarks(
 
     if (b.id === "w151955106") {
       buildGraniteClub(b, buckets, terrain);
-      continue;
-    }
-
-    if (b.id === "w204016364") {
-      // 11-storey tan/sandstone brick & precast tower with terracotta-red accent bays
-      buildStyledBuilding(b.footprint, b.holes ?? [], {
-        wallBucket: "brick",
-        wallColor: 0xc2ab8e,
-        accentColor: 0x9c4234,
-        trimColor: 0xc8bfa8,
-        glassColor: 0x384856,
-        roofColor: 0x6a6c70,
-        floors: 12,
-        height: 42.8,
-        windowStyle: "punched",
-        penthouse: true,
-      }, buckets, terrain);
-      continue;
-    }
-
-    if (b.id === "w421343149") {
-      // 18-storey light cream-beige vertical precast concrete tower with dark glass strips
-      buildStyledBuilding(b.footprint, b.holes ?? [], {
-        wallBucket: "panel",
-        wallColor: 0xd8d4c6,
-        accentColor: 0xb24a34,
-        trimColor: 0x484d52,
-        glassColor: 0x30404e,
-        roofColor: 0x64686e,
-        floors: 19,
-        height: 68.0,
-        windowStyle: "curtain",
-        penthouse: true,
-      }, buckets, terrain);
-      continue;
-    }
-
-    if (b.id === "w102752973") {
-      // 12-storey light warm-gray apartment tower with balconies
-      buildStyledBuilding(b.footprint, b.holes ?? [], {
-        wallBucket: "panel",
-        wallColor: 0xcac8c0,
-        accentColor: 0x50545a,
-        trimColor: 0x60646a,
-        glassColor: 0x384a58,
-        roofColor: 0x686c70,
-        floors: 13,
-        height: 45.0,
-        windowStyle: "punched",
-        balconies: true,
-        penthouse: true,
-      }, buckets, terrain);
       continue;
     }
 
@@ -272,7 +222,17 @@ export function buildSeagramSouthLandmarks(
       continue;
     }
 
-    // Remaining low-rise buildings (w638265179, w709513133, w724631730)
+    // Seagram annex, DrsiL_-QGNyCjzzrcU5JTg (2025-05). A low hipped roof over split-level brick.
+    if (b.id === "w638265179") {
+      buildStyledBuilding(b.footprint, [], {
+        wallBucket: "brick", wallColor: 0xbe7957, trimColor: 0xf2e6ce,
+        glassColor: 0x94afc3, roofColor: 0x806b57, floors: 2, height: 5.4,
+        windowStyle: "residential", pitchedRoof: true,
+      }, buckets, terrain);
+      continue;
+    }
+
+    // Remaining low-rise buildings (w709513133, w724631730)
     const h = b.height ?? 8.6;
     buildStyledBuilding(b.footprint, b.holes ?? [], {
       wallBucket: "brick",
@@ -382,6 +342,7 @@ export function buildSeagramSouthLandmarks(
     SS_MIN_E, SS_MAX_E, SS_MIN_N, SS_MAX_N,
     1.25, 844561, world, nearBuildings, ssLots, pavement, terrain,
     (e, n) => {
+      if (onA01Approach(e, n)) return true;
       // Skip UWP's already-grassed territory (E < 790 && N in [-105, 145])
       if (e < 795 && n > -105 && n < 145) return true;
       // Clear of Waterloo Park Baseball Diamonds 3 & 4

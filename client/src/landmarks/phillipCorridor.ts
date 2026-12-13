@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { Building, ParkingLot, Vec2, WorldData } from "@wc/shared";
 import type { PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
+import { buildA01Frontage, onA01Approach } from "./a01Frontages";
 import {
   addFlatCap,
   addRingWalls,
@@ -233,6 +234,7 @@ export function buildPhillipCorridorLandmarks(
 
   for (const b of world.buildings) {
     if (!handledIds.has(b.id)) continue;
+    if (buildA01Frontage(b, buckets, terrain)) continue;
     districtBuildings.push(b);
 
     if (b.id === "w553423731") {
@@ -448,6 +450,7 @@ export function buildPhillipCorridorLandmarks(
     PC_MIN_E, PC_MAX_E, PC_MIN_N, PC_MAX_N,
     1.15, 822341, world, nearBuildings, pcLots, pavement, terrain,
     (e, n) => {
+      if (onA01Approach(e, n)) return true;
       // Stay east of Phillip St west verge (don't overlap East Campus / Plaza / Engineering)
       if (e < 410 - (n - 305) * 0.42) return true;
       if (e < 530 && n < 290) return true;

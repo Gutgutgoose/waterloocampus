@@ -1,3 +1,4 @@
+import { onA01Approach } from "./a01Frontages";
 import * as THREE from "three";
 import type { Building, Entrance, ParkingLot, Path, Vec2, WorldData } from "@wc/shared";
 import { isAnyRoad, isWalkway, MASK_ALL_PATHS, MASK_ANY_ROAD, type PavementIndex } from "../pavement";
@@ -23,26 +24,58 @@ const COURT_IDS = new Set<string>([
   UWP_IDS.woolwich,
 ]);
 
-/**
- * Brick entrance links seen on Street View (Dec 2026 pass) with no OSM entrance node or footpath endpoint.
- * Positions are the wall points hit by the photo's bearing to the door.
- * - Waterloo Court W face, facing the CMH loop drive (pano Ui4XWFSWz3VkU7vsdcC4zg, 2020-10)
- * - Wilmot Court NE stair notch, facing the Wellesley driveway (pano hAkp_dT82A4uc9uwYhusgw, 2020-10)
- */
+// October 2020 unless noted. Camera rays intersect the original perimeter before wing splitting.
 const FORCED_BRICK_LINKS: Record<string, Vec2[]> = {
-  [UWP_IDS.waterloo]: [[626.0, -62.5]],
-  [UWP_IDS.wilmot]: [[548.1, 75.3]],
+  [UWP_IDS.waterloo]: [[618.28, -44.29], [696.25, -68.18]], // Ui4XWFSWz3VkU7vsdcC4zg, A4L45Daf_CesM74lz2niIQ (May 2025)
+  [UWP_IDS.wilmot]: [[548.1, 75.3], [515.36, 102.43]], // hAkp_dT82A4uc9uwYhusgw, ys1fZIEkMOKD-J6O-89g0g
+  [UWP_IDS.wellesley]: [[553.74, 120.99]], // dJ7HJ21uooE_CgEfsxiKZw
+  [UWP_IDS.woolwich]: [[750.97, -23.4]], // 9c8rcBaQn0m4wICw773a9A
 };
 
-/**
- * Stacked recessed balconies (one per storey, dark recess + slim railing) seen on Street View.
- * - Woolwich Court S wall inside corner (pano hcSTN_p-HtmkgGCI7fYLzQ, 2025-05)
- * - Wilmot Court SW wall inside corner (pano 7ioexHZXpFA4f4SS31qU-w, 2020-10)
- */
 const COURT_BALCONIES: Record<string, Vec2[]> = {
-  [UWP_IDS.woolwich]: [[768.4, -19.8]],
-  [UWP_IDS.wilmot]: [[485.5, 48.0]],
+  [UWP_IDS.woolwich]: [[768.4, -19.8], [759.9, 50.65]], // hcSTN_p-HtmkgGCI7fYLzQ (May 2025), HIDPwsFpGSQ6e9cG74qfPg (Oct 2018)
+  [UWP_IDS.wilmot]: [[485.5, 48.0], [485.36, 91.62]], // 7ioexHZXpFA4f4SS31qU-w, u6Tzu25GsaWDCsqcgHSxzQ
+  [UWP_IDS.waterloo]: [[695.15, -50.1]], // N3rVva3gjwgc-hI6I0I14Q
 };
+
+// The projecting end bays have a single off-centre casement at every level.
+const COURT_END_WINDOWS: Record<string, Vec2[]> = {
+  [UWP_IDS.wilmot]: [[486.43, 38.97], [485.5, 98.38]], // 7ioexHZXpFA4f4SS31qU-w, u6Tzu25GsaWDCsqcgHSxzQ
+  [UWP_IDS.wellesley]: [[564.3, 146.67]], // dJ7HJ21uooE_CgEfsxiKZw
+  [UWP_IDS.woolwich]: [[724.34, -15.52]], // 9c8rcBaQn0m4wICw773a9A
+  [UWP_IDS.waterloo]: [[696.55, -45.95]], // N3rVva3gjwgc-hI6I0I14Q
+};
+
+// Google satellite and October 2020 Street View. These are paved service courts, not parking stalls.
+// Use the same outlines for surface rendering and vegetation exclusions.
+const SERVICE_APRONS: Vec2[][] = [
+  // CMH receiving court, Ui4XWFSWz3VkU7vsdcC4zg
+  [[594,-67],[601,-70],[609,-70],[616,-64],[620,-53],[616,-46],[611,-42],[606,-45],[598,-57]],
+  // CMH loading lane between the brick podium and Eby, zoEFVN-_kgKbt_5FC5Pa7A
+  [[566,25],[575,13],[594,-9],[598,-6],[577,21],[571,27]],
+  // Wellesley west entrance, rjFJlgyNYaMUhbpgCBGdsA
+  [[530,118],[536,110],[547,110],[554,121],[550,125],[539,120]],
+  // Wilmot north drop-off, ys1fZIEkMOKD-J6O-89g0g
+  [[491,115],[501,101],[508,96],[519,105],[508,126]],
+  // Beck south entrance, HH0N88qq3tKUQGG3USmFHA
+  [[662,6],[668,12],[684,24],[689,17],[674,1]],
+];
+const CMH_PLAZA: Vec2[] = [
+  [528.55, -14.35], [552.9, -33.86], [564.15, -19.81], [539.8, -0.31],
+];
+
+// Double-loaded rows between the four service aisles north of Woolwich (Google satellite,
+// 43.4705 + 85/110540, -80.543 + 754/80770, zoom 19). End setbacks keep cross-aisles open.
+const WOOLWICH_ROWS: [Vec2, Vec2][] = [
+  [[722.43, 96.23], [752.26, 60.19]],
+  [[738.94, 106.13], [766.86, 71.64]],
+  [[754.29, 115.53], [780.63, 82.71]],
+];
+
+export function inUwpServiceCourt(e: number, n: number): boolean {
+  return e >= 491 && e <= 689 && n >= -70 && n <= 126 &&
+    SERVICE_APRONS.some(ring => pointInRing(e, n, ring));
+}
 
 /** White-painted panel sections on Court walls: [startE, startN, endE, endN] along the wall (Woolwich S, 2025-05). */
 const COURT_WHITE_PANELS: Record<string, [number, number, number, number][]> = {
@@ -58,7 +91,24 @@ type TreeKind = "pine" | "spruce" | "columnar" | "broad" | "young";
  */
 const UWP_TREES: { e: number; n: number; kind: TreeKind; h: number; src: "sv" | "osm" }[] = [
   { e: 588.1, n: -48.5, kind: "young", h: 4.2, src: "sv" },     // CMH SE service yard bed (pano Ui4XWFSWz3VkU7vsdcC4zg)
-  { e: 574.6, n: 19.3, kind: "pine", h: 14, src: "sv" },        // Eby W, beside the walk (pano zoEFVN-_kgKbt_5FC5Pa7A)
+  // A01 Google satellite crown centres, checked against 2020-10 and 2025-05 Street View.
+  { e: 580, n: 32, kind: "broad", h: 8, src: "sv" }, // HUL7Ak7-qeP84SqOtfUZJA
+  { e: 681, n: 10, kind: "broad", h: 12, src: "sv" }, // HH0N88qq3tKUQGG3USmFHA
+  { e: 697, n: -42, kind: "columnar", h: 17, src: "sv" }, // N3rVva3gjwgc-hI6I0I14Q
+  { e: 775, n: -23, kind: "broad", h: 11, src: "sv" }, // rPVhwSO0b0qtuyhQD3TYvg
+  { e: 758, n: -30, kind: "spruce", h: 13, src: "sv" },
+  { e: 768, n: -29, kind: "broad", h: 10, src: "sv" },
+  { e: 700, n: 85, kind: "pine", h: 15, src: "sv" }, // Sg8y7TPZ1oOaIYmPp506jw
+  { e: 709, n: 74, kind: "pine", h: 13, src: "sv" },
+  { e: 717, n: 63, kind: "broad", h: 12, src: "sv" },
+  { e: 684, n: 72, kind: "pine", h: 14, src: "sv" },
+  { e: 679, n: 78, kind: "pine", h: 13, src: "sv" },
+  { e: 713, n: 102, kind: "broad", h: 14, src: "sv" }, // HIDPwsFpGSQ6e9cG74qfPg
+  { e: 727, n: 105, kind: "broad", h: 13, src: "sv" },
+  { e: 739, n: 111, kind: "pine", h: 14, src: "sv" },
+  { e: 749, n: 119, kind: "broad", h: 13, src: "sv" },
+  { e: 567, n: 157, kind: "broad", h: 12, src: "sv" }, // g3Nk29uDCdHdP6wyT-a7JQ
+  { e: 581, n: 162, kind: "broad", h: 13, src: "sv" },
   { e: 698.0, n: -78.3, kind: "columnar", h: 18, src: "sv" },   // Waterloo SE lot edge (pano rVyricqNIj9dJRUnUxJ9iw)
   { e: 711.1, n: -84.2, kind: "pine", h: 12.5, src: "sv" },
   { e: 715.3, n: -76.2, kind: "pine", h: 13.4, src: "sv" },
@@ -194,11 +244,12 @@ class Accum {
     d0: number, d1: number,
     col: THREE.Color,
     topCol: THREE.Color = col,
+    gradeS = 0, gradeD = 0,
   ): void {
     const nE = tN, nN = -tE;
     const pt = (s: number, d: number, y: number): [number, number, number] => [
       midE + s * tE + d * nE,
-      y,
+      y + s * gradeS + d * gradeD,
       -(midN + s * tN + d * nN),
     ];
     const f0 = pt(-halfW, d1, y0), f1 = pt(halfW, d1, y0), f2 = pt(halfW, d1, y1), f3 = pt(-halfW, d1, y1);
@@ -1000,7 +1051,7 @@ function buildCMH(
   const towerH = 42.0; // realistic 12-storey residence height (~3.1 m/floor + podium)
 
   // Street-View-verified CMH palette from Images 5 & 6 (media_1796355518598 & media_1796355539190)
-  const warmBrick = new THREE.Color(0x845849);     // warm reddish-brown CMH brick (podium & tower piers)
+  const warmBrick = new THREE.Color(0x9f705f);     // warm reddish-brown CMH brick (podium & tower piers)
   const tanBrick = new THREE.Color(0xc8a97d);      // warm buff/tan upper tower field brick
   const precastCream = new THREE.Color(0xdcd7cd);  // crisp light-cream precast bands & stairs
   const silverPanel = new THREE.Color(0xdfe3e8);   // off-white/silver composite vertical stripes
@@ -1009,7 +1060,7 @@ function buildCMH(
   const charcoal = new THREE.Color(0x3e4247);      // thin dark-charcoal metal roof coping
   const silverFrame = new THREE.Color(0xd9dde2);   // crisp silver aluminum window & door frames
   const slateCore = new THREE.Color(0x616973);     // stair/penthouse slate cladding
-  const skyGlass = new THREE.Color(0x6d8ba1);      // bright sky-reflective tower & storefront glass
+  const skyGlass = new THREE.Color(0x91acbf);      // bright sky-reflective tower & storefront glass
   const frostedGlass = new THREE.Color(0xbac3cb);  // frosted lower panes on NE bike-rack window/door
   const cedarWood = new THREE.Color(0xc48850);     // cedar wood-slat trash/utility fence (Image 5!)
   const galvSteel = new THREE.Color(0x9ea4ab);     // galvanized fence posts & guardrails
@@ -1160,18 +1211,31 @@ function buildCMH(
           }
         }
       } else if (len >= 6.5) {
-        // The Market at CMH: tall glazed storefront curtain-wall bays + concrete patio guardrail
-        const bays = Math.max(2, Math.floor((len - 2.0) / 4.4));
-        const step = (len - 2.0) / bays;
-        for (let k = 0; k < bays; k++) {
-          const s = 1.0 + (k + 0.5) * step;
-          const wx = x1 + s * tE, wy = y1 + s * tN;
-          const wG = terrain.isFlat ? 0 : terrain.heightAt(wx + outE * 0.6, wy + outN * 0.6) - datumY;
-          addWindow3D(buckets, wx, wy, tE, tN, Math.max(0.25, wG + 0.35), podiumH + 2.4, Math.min(step - 1.1, 3.2), {
-            frameCol: silverFrame, mullionCol: silverFrame, glassCol: skyGlass, cols: 3, hasTransom: true,
+        // Double-height lounge facing the railway. Three horizontal divisions with silver mullions
+        // and a low central light below the main sill (2020-10, SW Market elevation).
+        const bottom = terrain.heightAt(midE + outE, midN + outN) - datumY;
+        const width = len - 1.55;
+        const cols = Math.max(4, Math.round(width / 1.7));
+        const top = podiumH + floorH - 0.52;
+        const sill = bottom + 1.15;
+        buckets.brick.wallRelief(midE, midN, tE, tN, foundationDrop, top + 0.2, len / 2, 0, 0.18, warmBrick);
+        for (const [low, high] of [[sill, podiumH - 0.2], [podiumH - 0.2, top]]) {
+          addWindow3D(buckets, midE, midN, tE, tN, low, high, width, {
+            frameCol: silverFrame, mullionCol: silverFrame, glassCol: skyGlass, cols, hasTransom: true, baseOffset: 0.19,
           });
         }
+        addWindow3D(buckets, midE, midN, tE, tN, bottom + 0.12, sill, width * 0.56, {
+          frameCol: silverFrame, glassCol: frostedGlass, cols: 3, baseOffset: 0.19,
+        });
       }
+    }
+    // Tall end window over the CMH service court (Ui4XWFSWz3VkU7vsdcC4zg, October 2020).
+    const serviceEnd = outE > 0.65 && outN < -0.45 && len > 7;
+    if (serviceEnd) {
+      const sill = terrain.heightAt(midE + outE, midN + outN) - datumY + 1.35;
+      addWindow3D(buckets, midE, midN, tE, tN, sill, podiumH + 2.5, len - 2.4, {
+        frameCol: silverFrame, mullionCol: silverFrame, glassCol: skyGlass, cols: 4, hasTransom: true, baseOffset: 0.18,
+      });
     }
 
     // Upper 12-storey tower color-blocking: alternating reddish-brown brick piers, tan brick bays, & silver vertical stripes
@@ -1189,10 +1253,12 @@ function buildCMH(
     const bays = Math.max(1, Math.floor(usable / 3.5));
     const step = usable / bays;
     for (let fl = 0; fl < numFloors; fl++) {
+      if (fl === 0 && (serviceEnd || (isSW && midE >= 563 && len >= 6.5))) continue;
       const fy = podiumH + fl * floorH;
       for (let k = 0; k < bays; k++) {
         const s = 0.8 + (k + 0.5) * step;
         if (len > 11 && Math.abs(s - len * 0.5) < 1.2) continue;
+        if (fl === 0 && isSW && midE < 563 && len > 12 && k === bays - 1) continue;
         addWindow3D(buckets, x1 + s * tE, y1 + s * tN, tE, tN, fy + 0.62, fy + floorH - 0.48, Math.min(step - 0.72, 1.85), {
           frameCol: silverFrame,
           mullionCol: silverFrame,
@@ -1280,11 +1346,11 @@ function buildCMH(
   const vTerraceOut = -4.25;
   const uTerraceOut = -2.75;
 
-  // A. Wide flush concrete corner sidewalk plaza wrapping BOTH stair flights seamlessly to the road curb!
-  boxUV(buckets.trim, -8.2, 23.0, -9.2, 8.8, foundationDrop, plazaG + 0.06, new THREE.Color(0xc5c1b8), plazaCol);
+  // Wrap the outer plaza to grade without a slab edge at the kerb.
+  addDrapedCap(buckets.trim, CMH_PLAZA, terrain, (terrain.isFlat ? 0 : 0.11) + 0.07 - datumY, plazaCol);
 
   // B. Upper Concrete Terrace Landing tucked cleanly into CMH's corner recess
-  boxUV(buckets.trim, uTerraceOut, 8.3, vTerraceOut, 4.0, foundationDrop, doorY + 0.04, stepCol, plazaCol);
+  boxUV(buckets.trim, uTerraceOut, 8.3, vTerraceOut, 3.2, foundationDrop, doorY + 0.04, stepCol, plazaCol);
 
   // C. L-Shaped Silver Composite Panel Canopy wrapping 90° around the corner (clean light soffit + recessed lights!)
   const canY0 = doorY + 3.10;
@@ -1298,6 +1364,13 @@ function buildCMH(
 
   // D. ONE Iconic Thick Square Light-Gray Concrete Corner Column standing at the outer 90° canopy corner!
   boxUV(buckets.trim, uTerraceOut + 0.10, uTerraceOut + 0.92, vTerraceOut + 0.10, vTerraceOut + 0.92, foundationDrop, canY0, concreteCol);
+
+  // The glazed return under the canopy faces the accessible ramp (-Z2X94QR6xYtKOgR2oXQ8w, Oct 2020).
+  const [returnE, returnN] = uvToEN(-0.22, 0.36);
+  boxUV(buckets.brick, -0.22, 1.2, -1.9, 2.6, foundationDrop, canY0, warmBrick);
+  addWindow3D(buckets, returnE, returnN, -vE, -vN, doorY + 0.12, doorY + 2.95, 4.4, {
+    frameCol: silverFrame, glassCol: skyGlass, cols: 4, hasTransom: true, baseOffset: 0.04,
+  });
 
   // E. Recessed Sliding Glass Main Entrance Doors + Right Sidelight Window cleanly visible on the outer recess face!
   // Recessed dark-brick backing frame + bright silver-framed 4-pane sliding glass doors & transom
@@ -1319,7 +1392,7 @@ function buildCMH(
     // SW flight (descending -v, abutting right brick wall cleanly at u=8.3)
     boxUV(buckets.trim, uOuter, 8.3, vOuter, vOuter + stepRun + 0.05, foundationDrop, sy + 0.04, stepCol, plazaCol);
     // NW flight (descending -u, wrapping cleanly 90° around the corner to v=2.8)
-    boxUV(buckets.trim, uOuter, uOuter + stepRun + 0.05, vOuter, 2.8, foundationDrop, sy + 0.04, stepCol, plazaCol);
+    boxUV(buckets.trim, uOuter, uOuter + stepRun + 0.05, vOuter + stepRun + 0.05, 2.8, foundationDrop, sy + 0.04, stepCol, plazaCol);
   }
 
   // Yellow tactile warning strips at top of stairs
@@ -1350,14 +1423,28 @@ function buildCMH(
   slopedRailUV(uTerraceOut, 2.65, doorY + 0.48, uTerraceOut - stairSpan, 2.65, plazaG + 0.48, 0.020, silverFrame);
 
   // H. Left-Side Accessible Ramp + Continuous Sloped Guardrail along NW Wall + 3-Bin Recycling Station!
-  for (let k = 0; k < 5; k++) {
-    const f0 = k / 5, f1 = (k + 1) / 5;
-    const v0 = 3.2 + f0 * 5.4, v1 = 3.2 + f1 * 5.4;
-    const yRamp = doorY - ((f0 + f1) * 0.5) * stairRise;
-    boxUV(buckets.trim, uTerraceOut, -0.8, v0, v1, foundationDrop, yRamp + 0.04, stepCol, plazaCol);
-    boxUV(buckets.trim, uTerraceOut - 0.03, uTerraceOut + 0.03, v0, v0 + 0.06, yRamp, yRamp + 0.94, galvSteel);
+  // Continuous sloping slab. Both handrails and the stanchions follow the same endpoints.
+  const rampEnd = 10.2;
+  const rampAt = (u: number, v: number, y: number): [number, number, number] => {
+    const [e, n] = uvToEN(u, v);
+    return [e, y, -n];
+  };
+  const [toeE, toeN] = uvToEN(-1.8, rampEnd);
+  const toeY = Math.max(plazaG + 0.06, terrain.heightAt(toeE, toeN) - datumY + 0.18);
+  const rampA = rampAt(uTerraceOut, 3.2, doorY + 0.04), rampB = rampAt(-0.8, 3.2, doorY + 0.04);
+  const rampC = rampAt(-0.8, rampEnd, toeY), rampD = rampAt(uTerraceOut, rampEnd, toeY);
+  buckets.trim.quad(rampA, rampB, rampC, rampD, plazaCol);
+  for (const [start, end] of [[rampA, rampB], [rampB, rampC], [rampC, rampD], [rampD, rampA]]) {
+    buckets.trim.quad([start[0], foundationDrop, start[2]], [end[0], foundationDrop, end[2]], end, start, stepCol);
   }
-  slopedRailUV(uTerraceOut, 3.2, doorY + 0.90, uTerraceOut, 8.6, plazaG + 0.90, 0.032, galvSteel);
+  for (const u of [uTerraceOut, -0.8]) {
+    for (let k = 0; k <= 5; k++) {
+      const f = k / 5, v = 3.2 + f * (rampEnd - 3.2);
+      const y = (1 - f) * (doorY + 0.04) + f * toeY;
+      boxUV(buckets.trim, u - 0.03, u + 0.03, v - 0.03, v + 0.03, y - 0.02, y + 0.92, galvSteel);
+    }
+    slopedRailUV(u, 3.2, doorY + 0.94, u, rampEnd, toeY + 0.90, 0.032, galvSteel);
+  }
   // 3-Bin Waste & Recycling Station at bottom-left corner of NW steps (media_1796358232604!)
   const binFrame = new THREE.Color(0x2c2f34);
   const binU = uTerraceOut - stairSpan - 0.95;
@@ -1415,14 +1502,14 @@ function buildTowerHall(
   const h = 42.0; // realistic 12-13 storey height (~3.1 m/floor + brick ground base)
 
   // Exact Street View palette verified from final_step_128.png (Eby & Beck) & final_step_92.png
-  const baseBrick = new THREE.Color(0x6f4b41);      // 1-storey reddish-brown brick ground base
+  const baseBrick = new THREE.Color(0x966757);      // 1-storey reddish-brown brick ground base
   const darkFascia = new THREE.Color(0x3e352f);     // dark brown/charcoal fascia over base
   const creamPier = new THREE.Color(0xe3ded3);      // warm off-white/cream concrete end piers & top cap
-  const khakiSpandrel = new THREE.Color(0x8a7d65);  // warm olive-brown fluted spandrel panels (final_step_128.png!)
+  const khakiSpandrel = new THREE.Color(0xa0937b);  // warm olive-brown fluted spandrel panels (final_step_128.png!)
   const cornerNotch = new THREE.Color(0x6d4a40);    // small reddish-brown floor-level corner blocks
   const whiteMullion = new THREE.Color(0xe8ebee);   // crisp white/silver mullions
   const darkFrame = new THREE.Color(0x4d5258);
-  const glassCol = new THREE.Color(0x7694aa);       // bright sky-reflective ribbon glass (final_step_128.png!)
+  const glassCol = new THREE.Color(0xb6c7cf);       // bright sky-reflective ribbon glass (final_step_128.png!)
   const lobbyGlass = new THREE.Color(0x64859b);
   const roofCol = new THREE.Color(0x73767b);
 
@@ -1462,30 +1549,15 @@ function buildTowerHall(
     buckets.siding.wallRelief(x1 + pierW * 0.5 * tE, y1 + pierW * 0.5 * tN, tE, tN, baseH, h, pierW * 0.5, 0, 0.16, creamPier);
     buckets.siding.wallRelief(x2 - pierW * 0.5 * tE, y2 - pierW * 0.5 * tN, tE, tN, baseH, h, pierW * 0.5, 0, 0.16, creamPier);
 
-    const hasCenterPier = len >= 18;
-    const segments: [number, number][] = hasCenterPier
-      ? [[pierW + 0.25, len * 0.5 - 0.65], [len * 0.5 + 0.65, len - pierW - 0.25]]
-      : [[pierW + 0.25, len - pierW - 0.25]];
-
-    if (hasCenterPier) {
-      buckets.siding.wallRelief(midE, midN, tE, tN, baseH, h, 0.55, 0, 0.15, creamPier);
-    }
-
+    // zoEFVN-_kgKbt_5FC5Pa7A and 9BydprewtiONsBYcHo-EgA (2020-10):
+    // the long elevations have one continuous ribbon between the two end piers.
+    const segW = len - 2 * pierW;
     for (let fl = 0; fl < upperFloors; fl++) {
       const fy = baseH + fl * floorH;
-      for (const [s0, s1] of segments) {
-        const segW = s1 - s0;
-        if (segW < 1.6) continue;
-        const sm = (s0 + s1) * 0.5;
-        addWindow3D(buckets, x1 + sm * tE, y1 + sm * tN, tE, tN, fy + 1.40, fy + floorH - 0.20, segW, {
-          frameCol: darkFrame,
-          mullionCol: whiteMullion,
-          sillCol: creamPier,
-          glassCol,
-          cols: Math.max(2, Math.round(segW / 1.85)),
-          hasTransom: false,
-        });
-      }
+      addWindow3D(buckets, midE, midN, tE, tN, fy + 1.25, fy + floorH - 0.12, segW, {
+        frameCol: darkFrame, mullionCol: whiteMullion, glassCol,
+        cols: Math.max(2, Math.round(segW / 1.12)),
+      });
     }
   }
 
@@ -1498,24 +1570,16 @@ function buildTowerHall(
   // ONLY Street-View-verified real entrances (NO fake extra entrances on blank brick walls like Beck NE!)
   const towerHits = collectVerifiedEntrances(ring, entrances, nearFootways, 4.5);
   for (const target of verifiedEntranceTargets) {
-    const face = findFacingEdge(ring, target[0], target[1], 8.0);
-    if (!towerHits.some((e) => Math.hypot(e.projE - face.midE, e.projN - face.midN) < 7.0)) {
-      towerHits.push({
-        edgeIdx: face.idx,
-        projE: face.midE,
-        projN: face.midN,
-        tE: face.tE,
-        tN: face.tN,
-        edgeLen: face.len,
-        dist: 0,
-      });
-    }
+    const hit = projectOntoRing(...target, ring);
+    if (!towerHits.some(e => Math.hypot(e.projE - hit.projE, e.projN - hit.projN) < 5)) towerHits.push(hit);
   }
   for (const eh of towerHits) {
     const doorW = Math.min(Math.max(eh.edgeLen - 0.25, 1.15), 4.0);
     if (doorW < 0.95) continue;
     const rawY = sampleDoorGroundY(terrain, datumY, eh.projE, eh.projN, eh.tE, eh.tN, doorW * 0.5, 0.12);
     const doorY = Math.max(foundationDrop + 0.25, Math.min(baseH - 2.6, rawY));
+    buckets.trim.wallBox(eh.projE, eh.projN, eh.tE, eh.tN, doorY + 2.95, doorY + 3.16,
+      doorW * 0.55, 0, 1.15, darkFascia);
     addGlazedDoubleDoor(
       buckets,
       eh.projE, eh.projN,
@@ -1560,8 +1624,11 @@ function buildGrandCommons(
   addPerimeterBand(buckets.panel, ring, h - 1.10, h + 0.12, 0.42, creamFascia, roofCol);
   addPerimeterBand(buckets.trim, ring, h + 0.08, h + 0.22, 0.45, darkTrim);
 
-  // ONLY verified real entrances (OSM/snapped footpaths + confirmed NW lobby & SW courtyard doors)
+  // Entrances at the ends of the access paths and the north lobby.
   const gcHits = collectVerifiedEntrances(ring, entrances, nearFootways, 4.5);
+  // HUL7Ak7-qeP84SqOtfUZJA (October 2020), glazed north lobby beside the service bay.
+  const north = projectOntoRing(619.82, 28.1, ring);
+  if (!gcHits.some(e => Math.hypot(e.projE - north.projE, e.projN - north.projN) < 4)) gcHits.push(north);
   for (const target of [[636, 36], [615, 6]] as Vec2[]) {
     const face = findFacingEdge(ring, target[0], target[1], 6.0);
     if (!gcHits.some((e) => Math.hypot(e.projE - face.midE, e.projN - face.midN) < 7.0)) {
@@ -1643,7 +1710,7 @@ function buildUWPCourt(
   const linkBrick = new THREE.Color(0x754b3e);     // 1-storey reddish-brown brick main entrance links
   const linkFascia = new THREE.Color(0x3d342e);    // dark brown/charcoal metal fascia on brick links
   const whiteFrame = new THREE.Color(0xe6e8eb);    // white/silver glazed entrance doors
-  const glassCol = new THREE.Color(0x526b7c);      // realistic sky-reflective blue-gray glass (not black boxes!)
+  const glassCol = new THREE.Color(0x87a1b0);      // realistic sky-reflective blue-gray glass (not black boxes!)
   const doorGlass = new THREE.Color(0x638296);
   const roofCol = new THREE.Color(0x74777c);
 
@@ -1670,7 +1737,7 @@ function buildUWPCourt(
     const h = baseStart + floors * floorH + copingH; // 9.58 m (3-storey) or 6.53 m (2-storey)
 
     const minWingY = terrain.isFlat ? 0 : Math.min(...ring.map(([e, n]) => terrain.heightAt(e, n)));
-    const foundationDrop = terrain.isFlat ? 0 : Math.min(0, minWingY - datumY) - 2.0;
+    const foundationDrop = terrain.isFlat ? 0 : Math.min(0, minWingY - datumY) - 2.4;
 
     setBucketsYOffset(buckets, datumY);
 
@@ -1698,11 +1765,11 @@ function buildUWPCourt(
     const forcedLinkHits: WallHit[] = [];
     for (const [fe, fn] of FORCED_BRICK_LINKS[b.id] ?? []) {
       const hit = projectOntoRing(fe, fn, ring);
-      if (hit.dist > 3.0 || isSeamEdge(...ring[hit.edgeIdx], ...ring[(hit.edgeIdx + 1) % ring.length])) continue;
-      const existing = rawHits.findIndex((e) => e.edgeIdx === hit.edgeIdx && Math.hypot(e.projE - hit.projE, e.projN - hit.projN) < 4.0);
+      if (hit.dist > 0.4 || isSeamEdge(...ring[hit.edgeIdx], ...ring[(hit.edgeIdx + 1) % ring.length])) continue;
+      const existing = rawHits.findIndex(e => Math.hypot(e.projE - hit.projE, e.projN - hit.projN) < 4.0);
       // Centre the link on the photo position, but on short edges keep it at the edge midpoint so it spans the whole face.
       const edgeA = ring[hit.edgeIdx], edgeB = ring[(hit.edgeIdx + 1) % ring.length];
-      const linkHit: WallHit = hit.edgeLen < 6.5
+      const linkHit: WallHit = hit.edgeLen < 8.0
         ? { ...hit, projE: (edgeA[0] + edgeB[0]) * 0.5, projN: (edgeA[1] + edgeB[1]) * 0.5, dist: 0 }
         : { ...hit, dist: 0 };
       if (existing >= 0) rawHits.splice(existing, 1);
@@ -1710,32 +1777,11 @@ function buildUWPCourt(
       forcedLinkHits.push(linkHit);
     }
 
-    // Ensure Waterloo Court South's verified Seagram Dr brick entrance link (final_step_92.png) sits on the SE wing
-    let seagramHit: WallHit | null = null;
-    if (b.id === UWP_IDS.waterloo && floors === 3) {
-      const seagramFace = findFacingEdge(ring, 710, -82, 5.0);
-      if (seagramFace.len >= 5.0) {
-        seagramHit = {
-          edgeIdx: seagramFace.idx,
-          projE: seagramFace.midE,
-          projN: seagramFace.midN,
-          tE: seagramFace.tE,
-          tN: seagramFace.tN,
-          edgeLen: seagramFace.len,
-          dist: 0,
-        };
-        if (!rawHits.some((e) => Math.hypot(e.projE - seagramFace.midE, e.projN - seagramFace.midN) < 5.0)) {
-          rawHits.push(seagramHit);
-        }
-      }
-    }
-
     const placedDoors: { edgeIdx: number; e: number; n: number; halfW: number; y0: number; y1: number }[] = [];
 
     for (const eh of rawHits) {
       const isBrickLink =
         forcedLinkHits.includes(eh) ||
-        (seagramHit !== null && Math.hypot(eh.projE - seagramHit.projE, eh.projN - seagramHit.projN) < 4.5) ||
         (eh.edgeLen >= 6.5 && verifiedBrickLinkPts.some(([bx, by]) => Math.hypot(eh.projE - bx, eh.projN - by) < 12.0));
 
       const baseOff = isBrickLink ? 1.35 : 0.10;
@@ -1797,6 +1843,9 @@ function buildUWPCourt(
       }
     }
 
+    const endWindows = (COURT_END_WINDOWS[b.id] ?? [])
+      .map(([e, n]) => projectOntoRing(e, n, ring))
+      .filter(hit => hit.dist < 0.25);
     const entryEdgeSet = new Set(rawHits.map((e) => e.edgeIdx));
 
     // Street-View-confirmed balconies and white panels on this wing (projected onto its own walls only).
@@ -1832,6 +1881,16 @@ function buildUWPCourt(
       const nE = tN, nN = -tE;
       const midE = (x1 + x2) * 0.5, midN = (y1 + y2) * 0.5;
 
+      const endWindow = endWindows.find(hit => hit.edgeIdx === i);
+      if (endWindow) {
+        for (let fl = 0; fl < floors; fl++) {
+          const y = baseStart + fl * floorH;
+          addWindow3D(buckets, endWindow.projE, endWindow.projN, tE, tN, y + 0.96, y + 2.46, 1.38,
+            { frameCol: mullionCol, glassCol, cols: 2, sillCol: creamSiding });
+        }
+        continue;
+      }
+
       // Blank cream vertical-ribbed concrete end-walls (signature Street View feature in Image 2 & Wellesley/Waterloo/Woolwich!)
       if (len >= 5.8 && len <= 9.6 && !entryEdgeSet.has(i)) {
         continue;
@@ -1839,7 +1898,7 @@ function buildUWPCourt(
 
       // Narrow stairwell/knuckle walls (3.0..5.8 m)
       if (len < 5.8) {
-        if (!entryEdgeSet.has(i) && i % 4 === 0) {
+        if (!entryEdgeSet.has(i) && b.id === UWP_IDS.waterloo && Math.hypot(midE - 618, midN + 48) < 4) {
           const stripG = terrain.isFlat ? 0 : terrain.heightAt(midE + nE * 0.4, midN + nN * 0.4) - datumY;
           buckets.siding.wallRelief(midE, midN, tE, tN, Math.min(0, stripG - 0.5), h - copingH, 0.72, 0, 0.05, mustardAccent);
         } else if (!entryEdgeSet.has(i) && len >= 3.6) {
@@ -1865,7 +1924,7 @@ function buildUWPCourt(
       const usable = len - 2.0;
       const bays = Math.max(2, Math.floor(usable / 3.9));
       const step = usable / bays;
-      const winW = Math.min(step - 1.35, 1.78);
+      const winW = Math.min(step - 1.1, 2.2);
 
       for (let k = 0; k < bays; k++) {
         const s = 1.0 + (k + 0.5) * step;
@@ -2120,6 +2179,7 @@ function addClippedLotCurb(
       const mo = lerpPt(ro0, ro1, tm);
       const cx = (mi[0] + mo[0]) * 0.5, cn = (mi[1] + mo[1]) * 0.5;
       const blocked =
+        SERVICE_APRONS.some(ring => pointInRing(cx, cn, ring)) ||
         pavement.inParking(cx, cn, lotId) ||
         pavement.inPathMask(cx, cn, MASK_ANY_ROAD, 0.05);
       if (blocked) {
@@ -2134,9 +2194,9 @@ function addClippedLotCurb(
 }
 
 /**
- * Render all UWP parking lots on their cut-and-fill flat pads (zero vertical cliffs at roads!):
+ * Render UWP parking lots on the graded hillside:
  * seamless mitered curbed gray asphalt pads, razor-straight 90°-aligned stall lines,
- * concrete wheel stops, accessible blue bays, and level stylized low-poly parked cars.
+ * concrete wheel stops, accessible blue bays, and slope-aligned parked cars.
  */
 function buildUWPParking(
   uwpLots: ParkingLot[],
@@ -2178,7 +2238,7 @@ function buildUWPParking(
     addDrapedCap(buckets.asphalt, ring, terrain, LOT_OFFSET, asphaltCol, holes, 2.6);
     addClippedLotCurb(buckets.trim, ring, lot.id, LOT_OFFSET, pavement, terrain, curbCol);
 
-    const stripeCol = li % 3 === 0 ? whiteLine : yellowLine;
+    const stripeCol = lot.id === "w145079005" || li % 3 === 0 ? whiteLine : yellowLine;
 
     // Track accepted stalls across this lot so opposing or corner edges NEVER cross or double-stripe!
     const placedStalls: { x: number; y: number; inE: number; inN: number }[] = [];
@@ -2194,6 +2254,16 @@ function buildUWPParking(
       .filter((e) => e.len >= 6.5)
       .sort((a, b) => b.len - a.len);
 
+    if (lot.id === "w145079005") {
+      // Offset the back-to-back rows by 0.4 m each side and reuse every perimeter clearance test.
+      for (const [a, b] of WOOLWICH_ROWS) {
+        for (const [start, end] of [[a, b], [b, a]]) {
+          const dx = end[0] - start[0], dy = end[1] - start[1], len = Math.hypot(dx, dy);
+          edges.push({ x1: start[0] - 0.4 * dy / len, y1: start[1] + 0.4 * dx / len, dx, dy, len });
+        }
+      }
+    }
+
     for (const edge of edges) {
       // Use each straight edge's OWN exact unit tangent & inward normal so EVERY stall is 100% perpendicular (90°)
       // to its own curb—including curved/multi-segment lots like Wilmot Court North!
@@ -2206,7 +2276,7 @@ function buildUWPParking(
 
       const stallW = 2.65;
       const stallD = 4.75;
-      const count = Math.floor((edge.len - 2.0) / stallW);
+      const count = Math.floor((edge.len - 2 * 5.6) / stallW);
       if (count < 2) continue;
 
       const startOff = (edge.len - count * stallW) * 0.5;
@@ -2219,7 +2289,7 @@ function buildUWPParking(
       const lineClear = (baseE: number, baseN: number): boolean => {
         for (const d of [0.30, 1.65, 3.1, stallD - 0.12]) {
           const px = baseE + d * inE, py = baseN + d * inN;
-          if (!insideLot(px, py)) return false;
+          if (!insideLot(px, py) || inUwpServiceCourt(px, py)) return false;
           if (pavement.inPath(px, py, isWalkway, 0.25)) return false;
           if (pavement.inPath(px, py, isAnyRoad, 0.15)) return false;
           if (nearBuildings.some((b) => pointInRing(px, py, b.footprint) || distToRing(px, py, b.footprint) < 0.6)) return false;
@@ -2300,18 +2370,18 @@ function buildUWPParking(
           );
         }
 
-        // Low concrete wheel stop parallel to the curb, seated at exact local terrain height
+        // Fit a single plane to the four corners of the asphalt beneath the stop.
+        // s runs along the curb and d points out of the stall (wallBox coordinates).
         const wsE = edge.x1 + sCenter * tE + 0.85 * inE;
         const wsN = edge.y1 + sCenter * tN + 0.85 * inN;
-        const wsY = terrain.heightAt(wsE, wsN) + LOT_OFFSET;
-        buckets.trim.wallBox(
-          wsE, wsN,
-          tE, tN,
-          wsY - 0.04, wsY + 0.11,
-          0.85,
-          -0.10, 0.10,
-          stopCol,
-        );
+        const w = 0.85, d = 0.10;
+        const h = (s: number, v: number) => terrain.heightAt(wsE + s * tE - v * inE, wsN + s * tN - v * inN);
+        const a = h(-w, -d), b = h(w, -d), c = h(w, d), f = h(-w, d);
+        const wsY = (a + b + c + f) * 0.25 + LOT_OFFSET;
+        const along = (b + c - a - f) / (4 * w);
+        const across = (c + f - a - b) / (4 * d);
+        buckets.trim.wallBox(wsE, wsN, tE, tN, wsY - 0.04, wsY + 0.11,
+          w, -d, d, stopCol, stopCol, along, across);
 
         // Occasional blue accessible stall marker draped onto asphalt
         if (k === validIndices[0] && li % 3 === 1) {
@@ -2359,6 +2429,7 @@ function buildUWPProps(
   const bury = terrain.isFlat ? 0 : 0.30;
 
   const isClear = (e: number, n: number, bldgClear: number, pathClear: number, lotClear = 2.0): boolean => {
+    if (SERVICE_APRONS.some(ring => pointInRing(e, n, ring) || distToRing(e, n, ring) < 0.5)) return false;
     for (const b of nearBuildings) {
       if (pointInRing(e, n, b.footprint) || distToRing(e, n, b.footprint) < bldgClear) return false;
     }
@@ -2571,10 +2642,12 @@ function buildUWPGrass(
     }
   };
 
+  for (const ring of [...SERVICE_APRONS, CMH_PLAZA]) insertPoly(ring, 0.55, true);
   for (const lot of uwpLots) insertPoly(lot.footprint, 0.4, false);
   for (const b of nearBuildings) insertPoly(b.footprint, 0.7, true);
 
   const blocked = (e: number, n: number): boolean => {
+    if (onA01Approach(e, n)) return true;
     // Stay strictly north of Seagram Dr so UWP grass never leaks onto Waterloo Park Baseball Diamond 4
     if (n < -140 + (e - 670) * 0.74) return true;
     if (pavement.inPathMask(e, n, MASK_ALL_PATHS, 0.35)) return true;
@@ -2826,23 +2899,21 @@ export function buildUWPLandmarks(
   const placeBuilding = (
     b: Building | undefined,
     build: (bldg: Building, datumY: number, foundationDrop: number) => void,
-    datumCapAboveMedian = 0.85,
   ) => {
     if (!b) return;
     const stats = terrain.buildingStats(b, world.entrances);
     const datumY = terrain.isFlat ? 0 : stats.maxY + 0.04;
-    const foundationDrop = terrain.isFlat ? 0 : Math.min(0, stats.minY - datumY) - 1.8;
-    void datumCapAboveMedian;
+    const foundationDrop = terrain.isFlat ? 0 : Math.min(0, stats.minY - datumY) - 2.4;
     setBucketsYOffset(buckets, datumY);
     build(b, datumY, foundationDrop);
     setBucketsYOffset(buckets, 0);
   };
 
-  placeBuilding(byId.get(UWP_IDS.cmh), (b, datumY, drop) => buildCMH(b, uwpEntrances, nearFootways, buckets, terrain, datumY, drop), 0.55);
+  placeBuilding(byId.get(UWP_IDS.cmh), (b, datumY, drop) => buildCMH(b, uwpEntrances, nearFootways, buckets, terrain, datumY, drop));
   // Street-View-verified tower entrances: Eby NW driveway (final_step_128.png) & Beck SE parking-lot side (NO fake Beck NE door!)
-  placeBuilding(byId.get(UWP_IDS.eby), (b, datumY, drop) => buildTowerHall(b, [[590, 22]], uwpEntrances, nearFootways, buckets, terrain, datumY, drop), 0.4);
-  placeBuilding(byId.get(UWP_IDS.beck), (b, datumY, drop) => buildTowerHall(b, [[678, 12]], uwpEntrances, nearFootways, buckets, terrain, datumY, drop), 0.4);
-  placeBuilding(byId.get(UWP_IDS.grandCommons), (b, datumY, drop) => buildGrandCommons(b, uwpEntrances, nearFootways, buckets, terrain, datumY, drop), 0.4);
+  placeBuilding(byId.get(UWP_IDS.eby), (b, datumY, drop) => buildTowerHall(b, [[592.88, 20.69]], uwpEntrances, nearFootways, buckets, terrain, datumY, drop));
+  placeBuilding(byId.get(UWP_IDS.beck), (b, datumY, drop) => buildTowerHall(b, [[675.63, 16.83]], uwpEntrances, nearFootways, buckets, terrain, datumY, drop));
+  placeBuilding(byId.get(UWP_IDS.grandCommons), (b, datumY, drop) => buildGrandCommons(b, uwpEntrances, nearFootways, buckets, terrain, datumY, drop));
 
   // Each UWP Court splits cleanly into stepped North & South wings seated at their own local terrain heights!
   for (const id of [UWP_IDS.wilmot, UWP_IDS.wellesley, UWP_IDS.waterloo, UWP_IDS.woolwich]) {
@@ -2850,6 +2921,10 @@ export function buildUWPLandmarks(
     if (court) buildUWPCourt(court, uwpEntrances, nearFootways, buckets, terrain);
   }
 
+  // Just above the service lane and below the sidewalk and lot surfaces.
+  for (const ring of SERVICE_APRONS) {
+    addDrapedCap(buckets.asphalt, ring, terrain, (terrain.isFlat ? 0 : 0.11) + 0.031, new THREE.Color(0x737579));
+  }
   buildUWPParking(uwpLots, nearBuildings, nearPaths, pavement, terrain, buckets);
   buildUWPProps([...byId.values()], nearBuildings, nearPaths, uwpLots, terrain, buckets);
 
@@ -2882,7 +2957,9 @@ export function buildUWPLandmarks(
     glass: new THREE.MeshStandardMaterial({
       map: createGlassSheenTexture(maxAnisotropy),
       roughness: 0.24,
-      metalness: 0.26,
+      metalness: 0.06,
+      emissive: new THREE.Color(0x45576a),
+      emissiveIntensity: 0.62,
       vertexColors: true,
     }),
     roof: new THREE.MeshStandardMaterial({

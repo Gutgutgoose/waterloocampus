@@ -1,3 +1,5 @@
+import { inUwpServiceCourt } from "./landmarks/uwp";
+import { withA01Access } from "./a01Access";
 import * as THREE from "three";
 import type { Building, BuildingPart, Entrance, ParkingLot, Path, PathKind, RoofShape, Vec2, WorldData } from "@wc/shared";
 import {
@@ -11,12 +13,13 @@ import { buildLandmarks } from "./landmarks";
 import {
   adjustParkingLotsForSidewalks,
   connectParkingLotsToRoads,
+  isConcreteWalk,
   MASK_ANY_ROAD,
   MASK_MAIN_ROAD,
   MASK_WALKWAY,
   PavementIndex,
 } from "./pavement";
-import { Terrain } from "./terrain";
+import { A01_GUARD, Terrain } from "./terrain";
 import { forEachConformalTri } from "./conformal";
 import { buildWater } from "./water";
 import { buildRailways } from "./railways";
@@ -65,7 +68,7 @@ export async function loadWorld(
   if (!onProgress || !res.body) {
     const data = (await res.json()) as WorldData;
     onProgress?.(1, 1);
-    return data;
+    return withA01Access(data);
   }
   const totalHeader = Number(res.headers.get("content-length") ?? 0);
   const reader = res.body.getReader();
@@ -85,7 +88,7 @@ export async function loadWorld(
     offset += c.byteLength;
   }
   const text = new TextDecoder().decode(merged);
-  return JSON.parse(text) as WorldData;
+  return withA01Access(JSON.parse(text) as WorldData);
 }
 
 /** Deterministic hash in [0, 1). */
@@ -1116,7 +1119,7 @@ function pushClippedMiterBar(
   flush(steps);
 }
 
-function buildPaths(paths: Path[], pavement: PavementIndex, terrain: Terrain): THREE.Group {
+function buildPaths(paths: Path[], pavement: PavementIndex, ground: Terrain): THREE.Group {
   const group = new THREE.Group();
   group.name = "campus-roads-and-sidewalks";
 
@@ -1131,8 +1134,11 @@ function buildPaths(paths: Path[], pavement: PavementIndex, terrain: Terrain): T
   const whitePaint = new THREE.Color(0xf0efe9);
 
   // Clean clearance strictly above terrain mesh so ZERO green grass can ever poke through roads or sidewalks.
-  const lift = terrain.isFlat ? 0 : 0.11;
-  const skirtBotOff = terrain.isFlat ? 0 : -0.35;
+  const lift = ground.isFlat ? 0 : 0.11;
+  const concreteOffset = 0.004;
+  const walkSurface = ground.buildWalkwaySurface(paths, pavement,
+    PATH_STYLE.sidewalk.y + lift, PATH_STYLE.footway.y + lift + concreteOffset);
+  const skirtBotOff = ground.isFlat ? 0 : -0.35;
   const LOT_CURB_W = 0.22;
 
   /** True if point `(x, y)` lies inside any road's asphalt+border curb or any parking lot's pad+border curb. */
@@ -1180,6 +1186,7 @@ function buildPaths(paths: Path[], pavement: PavementIndex, terrain: Terrain): T
 
   for (let pathIdx = 0; pathIdx < paths.length; pathIdx++) {
     const p = paths[pathIdx];
+    const terrain = isConcreteWalk(p) ? walkSurface : ground;
     // Skip terrain-draped ground paths underneath 3D pedestrian bridges & overpasses in Waterloo Park / NRB
     // and the 4 Laurel Creek pedestrian bridges in the University Colleges district
     if (p.bridge && (p.kind === "footway" || p.kind === "cycleway") && p.points.length >= 2) {
@@ -1214,7 +1221,7 @@ function buildPaths(paths: Path[], pavement: PavementIndex, terrain: Terrain): T
     const baseStyle = PATH_STYLE[p.kind] ?? PATH_STYLE.footway;
     let pathWidth = baseStyle.width;
     let pathColor = baseStyle.color;
-    let surfYOff = 0.004; // concrete footways sit slightly above intersecting park trails
+    let surfYOff = concreteOffset; // concrete footways sit slightly above intersecting park trails
     if (p.kind === "footway" && p.surface) {
       if (p.surface === "gravel") {
         pathWidth = 2.8;
@@ -1529,6 +1536,7 @@ function buildPaths(paths: Path[], pavement: PavementIndex, terrain: Terrain): T
         const rOut1: Vec2 = [p1[0] - m1[0] * (hw + cw), p1[1] - m1[1] * (hw + cw)];
 
         const skipRoadCurb = (_tm: number, cx: number, cn: number): boolean =>
+          (p.kind === "service" && inUwpServiceCourt(cx, cn)) ||
           pavement.inParking(cx, cn) ||
           pavement.inPathMask(cx, cn, MASK_ANY_ROAD, 0.04, pathIdx, i);
 
@@ -1550,7 +1558,10 @@ function buildPaths(paths: Path[], pavement: PavementIndex, terrain: Terrain): T
           const ci = Math.min(steps - 1, Math.floor(tm * steps));
           if (!drawnChunk[ci]) return true; // never stick out beyond drawn concrete!
           if (walkNearRoadOrLot && insideRoadOrLotBorderXY(cx, cn)) return true;
-          return pavement.inPathMask(cx, cn, MASK_WALKWAY, 0.02, pathIdx, i);
+          // The rounded end of a 2.1 m door approach can just reach the far
+          // edge of a 2 m sidewalk. Only open that skirt for a crossing path.
+          const margin = p.kind === "sidewalk" && pointInRing(cx, cn, A01_GUARD) ? -sw / 2 : 0.02;
+          return pavement.inPathMask(cx, cn, MASK_WALKWAY, margin, pathIdx, i);
         };
 
         const edgeCol = p.kind === "cycleway" || (p.kind === "footway" && p.surface) ? surfCol : sidewalkEdgeCol;

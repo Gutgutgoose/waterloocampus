@@ -1,7 +1,11 @@
+import { LESTER_RAMP } from "./a01Access";
 import * as THREE from "three";
 import type { Building, Entrance, ParkingLot, Path, Railway, TerrainMeta, Vec2, WaterBody, Waterway } from "@wc/shared";
 import type { MapBounds } from "./bounds";
-import { MASK_ANY_ROAD, MASK_WALKWAY, type PavementIndex } from "./pavement";
+import {
+  isAnyRoad, isConcreteWalk, MASK_ANY_ROAD, MASK_CONCRETE_WALK, MASK_WALKWAY,
+  PATH_KIND_BIT, PAVEMENT_HALF_W, type PavementIndex,
+} from "./pavement";
 
 const IS_LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 
@@ -35,7 +39,7 @@ const A01_LOT_SINK = 0.05;
 const A01_MAX_CUT = 0.6;
 
 /** Area A01 (UWP) road-bounded polygon in local metres `(east, north)`. */
-const A01_POLY: Vec2[] = [
+export const A01_POLY: Vec2[] = [
   [410, 45],
   [730, 275],
   [915, 45],
@@ -43,7 +47,7 @@ const A01_POLY: Vec2[] = [
 ];
 
 /** A01 grown by ~8 m: neighbours' building collars must not dig into the A01 boundary streets either. */
-const A01_GUARD: Vec2[] = [
+export const A01_GUARD: Vec2[] = [
   [398, 45],
   [730, 288],
   [927, 45],
@@ -147,6 +151,7 @@ export class Terrain {
   private lidarHeights: Float32Array | null = null;
   private a01LotMask: Uint8Array | null = null;
   private roadBridges: RoadBridgeSpan[] = [];
+  private walks?: { surface: Terrain; pavement: PavementIndex; sidewalkLift: number; footwayLift: number };
   private readonly invSpanE: number;
   private readonly invSpanN: number;
   private buildingStatsCache = new WeakMap<Building, FootprintTerrainStats>();
@@ -812,16 +817,18 @@ export class Terrain {
     const maxFeather = new Float32Array(vertCount);
     let a01Smooth: Float32Array | null = null;
     {
-      // Vertices within ~1 cell of any A01 lot: the blur domain for a01LotSurface().
+      // Every vertex locked by a lot needs a smoothed value. A diagonally crossing
+      // lot can lock the opposite corner of a cell well beyond one grid spacing.
+      const margin = 1.05 * Math.hypot(stepE, stepN) + 0.55;
       const mask = new Uint8Array(vertCount);
       for (const li of a01DrapeLots) {
         const ring = lots[li].footprint;
         const { minX, maxX, minY, maxY } = lotBoxes[li];
-        const c0m = Math.max(0, Math.floor((minX - 3 - minE) * invSpanE)), c1m = Math.min(cols - 1, Math.ceil((maxX + 3 - minE) * invSpanE));
-        const r0m = Math.max(0, Math.floor((minY - 3 - minN) * invSpanN)), r1m = Math.min(rows - 1, Math.ceil((maxY + 3 - minN) * invSpanN));
+        const c0m = Math.max(0, Math.floor((minX - margin - minE) * invSpanE)), c1m = Math.min(cols - 1, Math.ceil((maxX + margin - minE) * invSpanE));
+        const r0m = Math.max(0, Math.floor((minY - margin - minN) * invSpanN)), r1m = Math.min(rows - 1, Math.ceil((maxY + margin - minN) * invSpanN));
         for (let r = r0m; r <= r1m; r++) for (let c = c0m; c <= c1m; c++) {
           const e = minE + c * stepE, n = minN + r * stepN;
-          if (pointInRing(e, n, ring) || distSqToRing(e, n, ring) <= 9) mask[r * cols + c] = 1;
+          if (pointInRing(e, n, ring) || distSqToRing(e, n, ring) <= margin * margin) mask[r * cols + c] = 1;
         }
       }
       this.a01LotMask = mask;
@@ -972,6 +979,7 @@ export class Terrain {
     //    gentle grades with low curbs. Re-profile every A01 path along its length, limiting the slope to a
     //    realistic maximum, then pull the unlocked terrain across each path width onto that profile.
     this.capA01PathGrades(paths, lockedMask);
+    if (pavement) this.smoothA01Roads(paths, pavement);
 
     this.buildingStatsCache = new WeakMap();
     return lotHeights;
@@ -1402,7 +1410,33 @@ export class Terrain {
       }
     }
     heights.set(tmp);
+    if (buildings.some(b => b.id === "w421343149")) this.gradeLesterRamp();
     this.buildingStatsCache = new WeakMap();
+  }
+
+  // Keep the elevated parking deck behind the garage from pulling up one edge of the ramp.
+  // Use a level cross-section between the cheek walls and ease into the grade at the sidewalk.
+  private gradeLesterRamp(): void {
+    const [[x, y], [ex, ey]] = LESTER_RAMP;
+    const len = Math.hypot(ex - x, ey - y);
+    const u = (ex - x) / len, v = (ey - y) / len;
+    const top = this.heightAt(x, y);
+    const fall = Math.max(0, Math.min(0.10 * len, top - this.heightAt(ex, ey) + 0.65));
+    const { minE, minN } = this.meta;
+    const c0 = Math.max(0, Math.floor((ex - 8 - minE) / this.stepE));
+    const r0 = Math.max(0, Math.floor((ey - 8 - minN) / this.stepN));
+    for (let r = r0; r < this.rows && minN + r * this.stepN <= y + 6; r++) {
+      for (let c = c0; c < this.cols && minE + c * this.stepE <= x + 6; c++) {
+        const idx = r * this.cols + c;
+        if (this.parkingLockedMask?.[idx]) continue;
+        const dx = minE + c * this.stepE - x, dy = minN + r * this.stepN - y;
+        const along = dx * u + dy * v, across = Math.abs(dx * v - dy * u);
+        if (along <= 0 || along > len + 4 || across > 5) continue;
+        const target = top - fall * Math.min(1, along / len);
+        const weight = smoothstep(along / 4) * (1 - smoothstep((across - 3.3) / 1.7));
+        this.heights[idx] += weight * Math.min(0, target - this.heights[idx]);
+      }
+    }
   }
 
   /** Backwards-compatible alias for `gradePavementTerrain`. */
@@ -1632,12 +1666,126 @@ export class Terrain {
     return false;
   }
 
-  /**
-   * Walkable surface elevation at `(east, north)`: returns the flat elevated road-bridge deck height
-   * when standing on a road bridge, otherwise bare-earth `heightAt(east, north)`.
-   */
+  /** Fit a shared grade across each paved width, blending the profiles at junctions. */
+  private fitA01Grade(paths: Path[], mode: "road" | "walk") {
+    const { minE, minN } = this.meta;
+    const { cols, rows, stepE, stepN } = this;
+    const grid = this.heights.slice();
+    const weights = new Map<number, number>();
+    const road = mode === "road";
+    const radius = road ? 20 : 12;
+    const diagonal = Math.hypot(stepE, stepN);
+    const pad = PAVEMENT_HALF_W.arterial + 0.3 + diagonal;
+    const west = Math.min(...A01_GUARD.map(p => p[0])) - pad;
+    const east = Math.max(...A01_GUARD.map(p => p[0])) + pad;
+    const south = Math.min(...A01_GUARD.map(p => p[1])) - pad;
+    const north = Math.max(...A01_GUARD.map(p => p[1])) + pad;
+    for (const p of paths) {
+      if (p.bridge || !(road ? isAnyRoad(p.kind) : isConcreteWalk(p))) continue;
+      const half = road ? PAVEMENT_HALF_W[p.kind] + 0.3 : 1.2;
+      const reach = half + diagonal;
+      for (let i = 1; i < p.points.length; i++) {
+        const [x, y] = p.points[i - 1], [ex, ey] = p.points[i];
+        if (Math.max(x, ex) < west || Math.min(x, ex) > east ||
+            Math.max(y, ey) < south || Math.min(y, ey) > north) continue;
+        const len = Math.hypot(ex - x, ey - y);
+        if (len < 0.1) continue;
+        const u = (ex - x) / len, v = (ey - y) / len;
+        const c0 = Math.max(0, Math.floor((Math.min(x, ex) - reach - minE) / stepE));
+        const c1 = Math.min(cols - 1, Math.ceil((Math.max(x, ex) + reach - minE) / stepE));
+        const r0 = Math.max(0, Math.floor((Math.min(y, ey) - reach - minN) / stepN));
+        const r1 = Math.min(rows - 1, Math.ceil((Math.max(y, ey) + reach - minN) / stepN));
+        const count = Math.max(2, Math.ceil(len));
+        const ds = len / count;
+        const samples = new Float64Array(count + 1);
+        for (let k = 0; k <= count; k++) samples[k] = this.heightAt(x + k * ds * u, y + k * ds * v);
+        for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
+          const e = minE + c * stepE, n = minN + r * stepN;
+          const s = (e - x) * u + (n - y) * v;
+          const end = Math.max(0, -s, s - len);
+          const distance = Math.hypot(end, (e - x) * v - (n - y) * u);
+          if (distance > reach || !pointInRing(e, n, A01_GUARD)) continue;
+
+          // Local linear fit along the centreline. This preserves a steady hill
+          // while filtering short undulations and gives both sides the same elevation.
+          let w = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+          const first = Math.max(0, Math.ceil((s - radius) / ds));
+          const last = Math.min(count, Math.floor((s + radius) / ds));
+          for (let k = first; k <= last; k++) {
+            const d = k * ds - s;
+            const a = (1 - (d / radius) ** 2) ** 2;
+            w += a; sx += a * d; sy += a * samples[k];
+            sxx += a * d * d; sxy += a * d * samples[k];
+          }
+          const slope = (w * sxy - sx * sy) / Math.max(1e-8, w * sxx - sx * sx);
+          const grade = road ? Math.max(-0.08, Math.min(0.08, slope)) : slope;
+          const target = (sy - grade * sx) / w;
+          // Through roads and sidewalks take priority over short connecting approaches.
+          const priority = p.kind === "sidewalk" || p.kind === "arterial" ? 4 : 1;
+          const weight = priority * Math.min(1, len / 6) / (1 + distance ** 2 + end ** 2);
+          const idx = r * cols + c;
+          const total = (weights.get(idx) ?? 0) + weight;
+          grid[idx] += (target - grid[idx]) * weight / total;
+          weights.set(idx, total);
+        }
+      }
+    }
+    return { grid, weights };
+  }
+
+  /** Grade the roadbed itself so asphalt, curbs, markings and crossings stay together. */
+  private smoothA01Roads(paths: Path[], pavement: PavementIndex): void {
+    const { grid, weights } = this.fitA01Grade(paths, "road");
+    const diagonal = Math.hypot(this.stepE, this.stepN);
+    for (const idx of weights.keys()) {
+      const e = this.meta.minE + (idx % this.cols) * this.stepE;
+      const n = this.meta.minN + Math.floor(idx / this.cols) * this.stepN;
+      const road = pavement.nearestPathMask(e, n, MASK_ANY_ROAD, 12);
+      if (!road) continue;
+      // A diagonal grid edge can pull the curb up from over 4 m away. Carry
+      // the grade through supporting vertices before tapering into the lawn.
+      let blend = 1 - smoothstep((road.dist - road.halfW - diagonal + 1) / 1.3);
+      if (blend <= 0) continue;
+      // Leave horizontal lots locked. At the sloping UWP lots, transition
+      // from the existing lot grade 2 m inside the edge to the road 1 m outside.
+      if (this.parkingLockedMask?.[idx]) {
+        if (!this.a01LotMask?.[idx]) continue;
+        const lot = pavement.nearestParkingEdge(e, n, 5);
+        if (lot) {
+          const distanceOutside = lot.inside ? -lot.dist : lot.dist;
+          blend *= smoothstep((distanceOutside + 2) / 3);
+        }
+      }
+      const change = Math.max(-1.0, Math.min(0.4, grid[idx] - this.heights[idx]));
+      this.heights[idx] += blend * change;
+    }
+  }
+
+  /** Concrete and its joints use a separate surface on the same grid as the ground. */
+  buildWalkwaySurface(paths: Path[], pavement: PavementIndex, sidewalkLift: number, footwayLift: number): Terrain {
+    if (this.isFlat) return this;
+    const { grid, weights } = this.fitA01Grade(paths, "walk");
+    // Keep clearance across each whole triangle. At least 4 cm of the concrete
+    // lift remains above grade, and the 35 cm skirt still reaches into the lawn.
+    for (const idx of weights.keys()) {
+      const ground = this.heights[idx];
+      grid[idx] = Math.max(ground - 0.13, Math.min(ground + 0.22, grid[idx]));
+    }
+    const surface = new Terrain(this.meta, this.cols, this.rows, grid);
+    this.walks = { surface, pavement, sidewalkLift, footwayLift };
+    return surface;
+  }
+
+  /** Walking height follows the concrete grade and any elevated road bridge deck. */
   surfaceHeightAt(east: number, north: number): number {
     let y = this.heightAt(east, north);
+    if (this.walks && pointInRing(east, north, A01_GUARD)) {
+      const { pavement, surface, sidewalkLift, footwayLift } = this.walks;
+      if (pavement.inPathMask(east, north, MASK_CONCRETE_WALK)
+        && !pavement.inPathMask(east, north, MASK_ANY_ROAD) && !pavement.inParking(east, north)) {
+        y = surface.heightAt(east, north) + (pavement.inPathMask(east, north, PATH_KIND_BIT.sidewalk) ? sidewalkLift : footwayLift);
+      }
+    }
     for (let i = 0; i < this.roadBridges.length; i++) {
       const br = this.roadBridges[i];
       const t = ((east - br.ax) * br.dx + (north - br.ay) * br.dy) * br.invL2;

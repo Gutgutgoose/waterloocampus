@@ -53,6 +53,11 @@ export const MASK_ANY_ROAD = PATH_KIND_BIT.arterial | PATH_KIND_BIT.road | PATH_
 export const MASK_MAIN_ROAD = PATH_KIND_BIT.arterial | PATH_KIND_BIT.road;
 export const MASK_WALKWAY = PATH_KIND_BIT.sidewalk | PATH_KIND_BIT.footway | PATH_KIND_BIT.cycleway;
 export const MASK_ALL_PATHS = 127;
+// Additional flag for paths that share the smoothed concrete walking surface.
+export const MASK_CONCRETE_WALK = 128;
+export function isConcreteWalk(p: Path): boolean {
+  return !p.bridge && (p.kind === "sidewalk" || (p.kind === "footway" && !p.surface));
+}
 
 function pointInRing(x: number, y: number, ring: Vec2[]): boolean {
   let inside = false;
@@ -103,7 +108,7 @@ export class PavementIndex {
   constructor(paths: Path[], parking: ParkingLot[], private cellSize = 20) {
     paths.forEach((p, pathIdx) => {
       const halfW = PAVEMENT_HALF_W[p.kind];
-      const kindBit = PATH_KIND_BIT[p.kind];
+      const kindBit = PATH_KIND_BIT[p.kind] | (isConcreteWalk(p) ? MASK_CONCRETE_WALK : 0);
       for (let segIdx = 0; segIdx < p.points.length - 1; segIdx++) {
         const [ax, ay] = p.points[segIdx], [bx, by] = p.points[segIdx + 1];
         const dx = bx - ax, dy = by - ay;

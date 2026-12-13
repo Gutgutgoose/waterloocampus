@@ -1,8 +1,10 @@
+import { onA01Approach } from "./a01Frontages";
 import * as THREE from "three";
 import type { Building, ParkingLot, Path, Vec2, WorldData } from "@wc/shared";
 import { MASK_ALL_PATHS, MASK_ANY_ROAD, MASK_WALKWAY, type PavementIndex } from "../pavement";
 import type { Terrain } from "../terrain";
 import {
+  Accum,
   distSqToRing,
   EastBuckets,
   finalizeEastBuckets,
@@ -589,6 +591,7 @@ function addGrtBusStop(
   toRoadE: number,
   toRoadN: number,
   spec: GrtBusStopSpec,
+  glazing: Accum,
 ): void {
   const poleCol = new THREE.Color(0x9aa0a6);
   const frameCol = new THREE.Color(0xb8bec4);
@@ -645,14 +648,14 @@ function addGrtBusStop(
   // Clear glazed rear windbreak wall & two side windbreak glass panels
   const backE = shE - toRoadE * (shD * 0.46);
   const backN = shN - toRoadN * (shD * 0.46);
-  buckets.glass.box(backE, py + 1.25, -backN, shW * 0.94, 2.02, 0.04, yawRoad, glassCol);
+  glazing.box(backE, py + 1.25, -backN, shW * 0.94, 2.02, 0.04, yawRoad, glassCol);
   buckets.trim.box(backE, py + 0.22, -backN, shW * 0.96, 0.08, 0.07, yawRoad, frameCol);
   buckets.trim.box(backE, py + 2.30, -backN, shW * 0.96, 0.08, 0.07, yawRoad, frameCol);
 
   for (const s of [-1, 1]) {
     const se = shE + roadDirE * (s * shW * 0.48);
     const sn = shN + roadDirN * (s * shW * 0.48);
-    buckets.glass.box(se, py + 1.25, -sn, 0.04, 2.02, shD * 0.88, yawRoad, glassCol);
+    glazing.box(se, py + 1.25, -sn, 0.04, 2.02, shD * 0.88, yawRoad, glassCol);
     buckets.trim.box(se, py + 2.30, -sn, 0.07, 0.08, shD * 0.94, yawRoad, frameCol);
   }
 
@@ -826,6 +829,7 @@ export function buildStreetscape(
 
   /** Check whether a street furniture pole at (e, n) is completely clear of roads, walkways, lots, buildings, water & rail. */
   const isPoleClear = (e: number, n: number, roadPad = 0.55, walkPad = 0.42): boolean => {
+    if (onA01Approach(e, n)) return false;
     if (!inBuiltAreas(e, n, 8)) return false;
     if (pavement.inPathMask(e, n, MASK_ANY_ROAD, roadPad)) return false;
     if (pavement.inPathMask(e, n, MASK_WALKWAY, walkPad)) return false;
@@ -893,7 +897,10 @@ export function buildStreetscape(
   // =========================================================================
   // 2. ALL 18 GOOGLE-MAPS-VERIFIED ROADSIDE GRT BUS STOPS
   // =========================================================================
+  const phillipGlass = new Accum();
   for (const stop of GRT_BUS_STOPS) {
+    // Both Phillip platforms are behind the cycle tracks (g3Nk29uDCdHdP6wyT-a7JQ, May 2025).
+    const phillip = stop.id === "1101" || stop.id === "1102";
     const info = nearestRoadInfo(stop.e, stop.n);
     if (!info) continue;
     const roadHW = info.kind === "arterial" ? 6.2 : 4.0;
@@ -906,12 +913,15 @@ export function buildStreetscape(
     }
     // Search outward from road curb to find clean verge/sidewalk-adjacent pad spot
     let bestPos: Vec2 | null = null;
-    for (const off of [roadHW + 1.45, roadHW + 2.15, roadHW + 3.25, roadHW + 4.35, roadHW + 5.2]) {
+    const offsets = phillip ? [13.5, 14.5, 15.5, 16.5] :
+      [roadHW + 1.45, roadHW + 2.15, roadHW + 3.25, roadHW + 4.35, roadHW + 5.2];
+    for (const off of offsets) {
       const ce = info.pt[0] + outE * off;
       const cn = info.pt[1] + outN * off;
       if (pavement.inPathMask(ce, cn, MASK_ANY_ROAD, 0.7)) continue;
       if (pavement.inParking(ce, cn)) continue;
       if (nearBuildings.some((b) => pointInRing(ce, cn, b.footprint) || distSqToRing(ce, cn, b.footprint) < 3.2)) continue;
+      if (phillip && pavement.inPathMask(ce, cn, MASK_WALKWAY, 1.05)) continue;
       if (stop.shelter && pavement.inPathMask(ce, cn, MASK_WALKWAY, 0.1)) {
         // Keep searching slightly further back so shelter doesn't block the sidewalk
         if (!bestPos) bestPos = [ce, cn];
@@ -923,11 +933,20 @@ export function buildStreetscape(
     if (!bestPos) continue;
     const [be, bn] = bestPos;
     const by = terrain.heightAt(be, bn);
-    addGrtBusStop(buckets, signGroup, be, bn, by, info.tx, info.tn, -outE, -outN, stop);
+    addGrtBusStop(buckets, signGroup, be, bn, by, info.tx, info.tn, -outE, -outN, stop, phillip ? phillipGlass : buckets.glass);
     placedPoles.push([be, bn]);
   }
 
   // =========================================================================
+  const panes = phillipGlass.toGeometry();
+  if (panes) {
+    const windbreaks = new THREE.Mesh(panes, new THREE.MeshStandardMaterial({
+      vertexColors: true, transparent: true, opacity: 0.32, depthWrite: false, roughness: 0.16,
+    }));
+    windbreaks.name = "uwp-shelter-glass";
+    group.add(windbreaks);
+  }
+
   // 3. SIGNALIZED INTERSECTIONS (TRAFFIC LIGHTS + OVERHEAD WATERLOO STREET SIGNS)
   // =========================================================================
   for (const ix of SIGNALIZED_INTERSECTIONS) {

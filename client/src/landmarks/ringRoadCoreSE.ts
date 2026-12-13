@@ -18,6 +18,7 @@ import {
   type CorePartStyle,
   type NeighborVolume,
 } from "./ringRoadCoreShared";
+import { DetailFrame } from "./ringRoadDetails";
 
 /**
  * Zone 3 (Central Science & QNC) + Zone 4 (South Arts, Environment, Dana Porter & SCH)
@@ -83,10 +84,9 @@ export const SE_SKIP_ENTRANCE_IDS = new Set<string>([
  * Street-View & satellite-verified Peter Russell Rock Garden specimen boulders
  * between MC, QNC, C2, and ESC (E=-40..-10, N=112..145).
  */
-const PETER_RUSSELL_BOULDERS: [number, number, number, number][] = [
+export const PETER_RUSSELL_BOULDERS: [number, number, number, number][] = [
   [-34, 128, 1.35, 0x8d8882],
   [-28, 134, 1.10, 0x7b7269],
-  [-21, 137, 1.55, 0x9b9288],
   [-16, 129, 1.20, 0x6f6c68],
   [-25, 123, 1.40, 0x897e74],
   [-32, 118, 1.05, 0x96918a],
@@ -493,7 +493,8 @@ export function buildRingRoadCoreSE(
   addDrapedCap(buckets.panel, rockGardenRing, terrain, 0.045, new THREE.Color(0xc4bdb0), 8);
   for (const [be, bn, rad, colHex] of PETER_RUSSELL_BOULDERS) {
     const by = terrain.heightAt(be, bn);
-    buckets.panel.prism(be, bn, by - 0.15, by + rad * 0.95, rad, rad * 0.62, 7, new THREE.Color(colHex), true);
+    const rock = new THREE.DodecahedronGeometry(rad).rotateZ(rad).scale(1, 0.78, 0.84);
+    new DetailFrame(buckets.trim, be, bn, by + rad * 0.2, be).geometry(rock, new THREE.Color(colHex));
   }
 
   // =========================================================================

@@ -1326,6 +1326,7 @@ export function buildSurveyedTrees(
   nearBuildings: Building[],
   lots: ParkingLot[],
   seedBase: number,
+  placedTrunks?: Vec2[],
 ): void {
   const isClear = (e: number, n: number): boolean => {
     if (pavement.inPathMask(e, n, MASK_ALL_PATHS, 0.85)) return false;
@@ -1352,6 +1353,7 @@ export function buildSurveyedTrees(
       if (!found) continue;
     }
     addTree(buckets, pe, pn, terrain.heightAt(pe, pn), tr.kind, tr.h, seedBase + i * 37);
+    placedTrunks?.push([pe, pn]);
   }
 }
 

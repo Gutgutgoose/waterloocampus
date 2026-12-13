@@ -22,6 +22,38 @@ npm run data         # re-fetch campus data from OpenStreetMap (needs Python + r
 
 Controls: click to walk, WASD to move, Shift to run, Space to jump, Esc to release the mouse.
 
+## Ring Road details
+
+Open the [Arts Quad sign](http://localhost:5173/?pos=135.36,-108.45&yaw=1.32&pitch=-0.048&fp=1&overlay=0),
+[MC Egg fountain](http://localhost:5173/?pos=-21.64,133.55&yaw=0.433&pitch=-0.126&fp=1&overlay=0)
+or [bike parking near Physics](http://localhost:5173/?pos=69.64,-0.42&yaw=-0.32&pitch=-0.24&fp=1&overlay=0)
+with the dev server running. The sign and fountain are modelled from
+[UW's rendering](https://uwaterloo.ca/daily-bulletin/2020-08-20) and
+[Imprint's photo of Bruce Watson's Break](https://uwimprint.ca/the-sculptures-and-statues-across-campus/).
+Dimensions, orientations and parked bicycles are illustrative. Like the other district furniture,
+these are scenery; they do not change building collisions.
+
+The checked-in `client/src/landmarks/ringRoadNodes.json` is a separate extract so updating furniture
+doesn't rewrite building or path data. To refresh, run this query in [Overpass Turbo](https://overpass-turbo.eu/):
+
+```text
+[out:json][timeout:30][bbox:43.46634,-80.5481,43.47523,-80.5384];
+(
+  node["amenity"~"^(bench|waste_basket|bicycle_parking)$"];
+  node["leisure"="picnic_table"];
+);
+out body;
+```
+
+Export the **raw OSM JSON** and run `python3 tools/import_core_furniture.py export.json`
+(same Python + requests setup as `fetch_osm.py`). Check the diff and run `npm run verify`.
+The renderer filters to the Ring Road district and skips conflicts and steep sites; a rack can
+shrink to fit. The landmark anchors are OSM node 11272277599 and way 182450369, maintained separately.
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright);
+the projected node data is available under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
+The sign uses Three.js's bundled Helvetiker Bold font, with the Magenta notice embedded in its typeface data.
+
 ## Campus Verification Areas (A01–A28)
 
 The playable campus (`363.1 ha`, `744` buildings, `177` parking lots) is separated into **28 UWP-sized verification areas** (`100%` coverage, zero gaps, median `12.9 ha` vs. UWP's `11.0 ha` road-bounded footprint) for one-by-one verification against Google Maps and Street View.

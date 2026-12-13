@@ -1,0 +1,12 @@
+[
+  {"file": "waterloo-sign", "title": "Waterloo sign", "size": [9.23, 2.19, 0.89], "tris": 2804, "bytes": 172616, "location": "Arts Quad"},
+  {"file": "mc-egg", "title": "MC Egg fountain", "size": [3.5, 2.295, 3.04], "tris": 1798, "bytes": 158160, "location": "Mathematics & Computer"},
+  {"file": "cycle-parking", "title": "Bicycle parking", "size": [3.2, 1.087, 1.86], "tris": 2364, "bytes": 200292, "location": "Physics"},
+  {"file": "picnic-table", "title": "Picnic table", "size": [1.84, 0.783, 1.72], "tris": 236, "bytes": 18596, "location": "B.C. Matthews Hall"},
+  {"file": "wood-bench", "title": "Wood bench", "size": [1.8, 0.905, 0.515], "tris": 156, "bytes": 13492, "location": "Ring Road"},
+  {"file": "red-bench", "title": "Red bench", "size": [1.2, 0.905, 0.515], "tris": 156, "bytes": 13492, "location": "Rock Garden"},
+  {"file": "garden-seat", "title": "Garden seat", "size": [1.8, 0.481, 0.5], "tris": 96, "bytes": 8796, "location": "Science courtyard"},
+  {"file": "bicycle", "title": "Bicycle", "size": [0.49, 1.007, 1.724], "tris": 744, "bytes": 56536, "location": "Campus cycling"},
+  {"file": "bike-stand", "title": "Bicycle stand", "size": [0.8, 0.965, 1.86], "tris": 228, "bytes": 24304, "location": "Campus cycling"},
+  {"file": "litter-bin", "title": "Litter bin", "size": [0.56, 0.993, 0.56], "tris": 48, "bytes": 5076, "location": "Ring Road"}
+]

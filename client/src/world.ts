@@ -10,6 +10,7 @@ import {
   type FacadeArchetype,
 } from "./facades";
 import { buildLandmarks } from "./landmarks";
+import type { Obstacle } from "./collision";
 import {
   adjustParkingLotsForSidewalks,
   connectParkingLotsToRoads,
@@ -1137,7 +1138,8 @@ function buildPaths(paths: Path[], pavement: PavementIndex, ground: Terrain): TH
   const lift = ground.isFlat ? 0 : 0.11;
   const concreteOffset = 0.004;
   const walkSurface = ground.buildWalkwaySurface(paths, pavement,
-    PATH_STYLE.sidewalk.y + lift, PATH_STYLE.footway.y + lift + concreteOffset);
+    PATH_STYLE.sidewalk.y + lift, PATH_STYLE.footway.y + lift + concreteOffset,
+    PATH_STYLE.cycleway.y + lift, PATH_STYLE.road.y + lift);
   const skirtBotOff = ground.isFlat ? 0 : -0.35;
   const LOT_CURB_W = 0.22;
 
@@ -1704,16 +1706,20 @@ function buildParkingLots(
   return mesh;
 }
 
+/** Keep faces, clothing and lettering readable on the shaded side of a building. */
+function daylight(scene: THREE.Scene): void {
+  scene.background = new THREE.Color(0xd5e7f0);
+  scene.fog = new THREE.Fog(scene.background, 150, 950);
+  scene.add(new THREE.HemisphereLight(0xf0f7ff, 0x9b9e84, 1.45));
+}
+
 export function buildScene(
   scene: THREE.Scene,
   world: WorldData,
   terrain: Terrain = Terrain.flat(),
   maxAnisotropy = 8,
-): void {
-  scene.background = new THREE.Color(0xb9d3e8);
-  scene.fog = new THREE.Fog(0xb9d3e8, 150, 950);
-
-  scene.add(new THREE.HemisphereLight(0xdfeeff, 0x6b7a4a, 1.1));
+): Obstacle[] {
+  daylight(scene);
 
   const parking = connectParkingLotsToRoads(
     adjustParkingLotsForSidewalks(world.parking ?? [], world.paths),
@@ -1736,6 +1742,7 @@ export function buildScene(
     const parkingMesh = buildParkingLots(parking, terrain, landmarks.handledParkingIds);
     if (parkingMesh) scene.add(parkingMesh);
   }
+  return landmarks.obstacles;
 }
 
 /** Yield a browser paint frame so loading progress UI updates smoothly between heavy build phases. */
@@ -1759,10 +1766,8 @@ export async function buildSceneAsync(
   terrain: Terrain = Terrain.flat(),
   maxAnisotropy = 8,
   onProgress?: (fraction: number, label: string) => void,
-): Promise<void> {
-  scene.background = new THREE.Color(0xb9d3e8);
-  scene.fog = new THREE.Fog(0xb9d3e8, 150, 950);
-  scene.add(new THREE.HemisphereLight(0xdfeeff, 0x6b7a4a, 1.1));
+): Promise<Obstacle[]> {
+  daylight(scene);
 
   onProgress?.(0.05, "Grading terrain and elevation mesh…");
   await yieldFrame();
@@ -1799,20 +1804,38 @@ export async function buildSceneAsync(
   }
 
   onProgress?.(1.0, "Finalizing scene…");
+  return landmarks.obstacles;
 }
 
 /** Sun whose shadow frustum follows the player, so shadows stay sharp near you. */
 export function createSun(scene: THREE.Scene): (focus: THREE.Vector3) => void {
+  const dome = new THREE.SphereGeometry(1070, 32, 32);
+  const pos = dome.getAttribute("position");
+  const colors = new THREE.BufferAttribute(new Float32Array(pos.count * 3), 3);
+  const horizon = new THREE.Color(0xd5e7f0), blue = new THREE.Color(0x67abe7);
+  for (let i = 0; i < pos.count; i++) {
+    const tint = horizon.clone().lerp(blue, Math.max(0, pos.getY(i) / 1070) ** 0.65);
+    colors.setXYZ(i, tint.r, tint.g, tint.b);
+  }
+  dome.setAttribute("color", colors);
+  const sky = new THREE.Mesh(dome, new THREE.MeshBasicMaterial({
+    vertexColors: true, side: THREE.BackSide, fog: false, toneMapped: false, depthWrite: false,
+  }));
+  sky.renderOrder = -1;
+  scene.add(sky);
+
   const sun = new THREE.DirectionalLight(0xfff1d6, 2.4);
   const offset = new THREE.Vector3(-120, 200, 80);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   const s = sun.shadow.camera;
   s.left = -120; s.right = 120; s.top = 120; s.bottom = -120; s.near = 10; s.far = 600;
-  sun.shadow.bias = -0.0005;
-  sun.shadow.normalBias = 0.5;
+  // A half-metre offset visibly detaches shoes and wheels from the ground.
+  sun.shadow.bias = -0.000065;
+  sun.shadow.normalBias = 0.07;
   scene.add(sun, sun.target);
   return (focus) => {
+    sky.position.copy(focus);
     sun.target.position.set(Math.round(focus.x), Math.round(focus.y), Math.round(focus.z));
     sun.position.copy(sun.target.position).add(offset);
   };

@@ -1,12 +1,14 @@
 import type { Building, Entrance, Vec2 } from "@wc/shared";
 import { Terrain } from "./terrain";
 
-interface SolidVolume {
-  building: Building;
+export interface Obstacle {
   footprint: Vec2[];
+  maxY: number;
+}
+
+interface SolidVolume extends Obstacle {
   holes: Vec2[][];
   minY: number;
-  maxY: number;
   minX: number;
   minZ: number;
   maxX: number;
@@ -62,27 +64,28 @@ export class FootprintCollider {
             maxY: stats.datumY + b.height,
           }];
 
-      for (const s of sources) {
-        const box = polyBox(s.footprint);
-        const vi = this.volumes.length;
-        this.volumes.push({
-          building: b,
-          footprint: s.footprint,
-          holes: s.holes,
-          minY: s.minY,
-          maxY: s.maxY,
-          minX: box.minX,
-          minZ: box.minY,
-          maxX: box.maxX,
-          maxZ: box.maxY,
-        });
-        for (let cx = this.cell(box.minX); cx <= this.cell(box.maxX); cx++)
-          for (let cy = this.cell(box.minY); cy <= this.cell(box.maxY); cy++) {
-            const key = `${cx},${cy}`;
-            (this.cells.get(key) ?? this.cells.set(key, []).get(key)!).push(vi);
-          }
-      }
+      for (const s of sources) this.index(s, s.minY, s.holes);
     });
+  }
+
+  /** Physical scenery shares the wall index but never replaces a named building on the map. */
+  addObstacles(obstacles: Obstacle[]): void {
+    for (const o of obstacles) this.index(o, -Infinity, []);
+  }
+
+  private index(o: Obstacle, minY: number, holes: Vec2[][]): void {
+    const box = polyBox(o.footprint);
+    const vi = this.volumes.length;
+    this.volumes.push({
+      footprint: o.footprint, holes, minY, maxY: o.maxY,
+      minX: box.minX, minZ: box.minY, maxX: box.maxX, maxZ: box.maxY,
+    });
+    // Include the largest clearance used by spawnNear, even across cell boundaries.
+    for (let cx = this.cell(box.minX - 6); cx <= this.cell(box.maxX + 6); cx++)
+      for (let cy = this.cell(box.minY - 6); cy <= this.cell(box.maxY + 6); cy++) {
+        const key = `${cx},${cy}`;
+        (this.cells.get(key) ?? this.cells.set(key, []).get(key)!).push(vi);
+      }
   }
 
   private cell(v: number): number {
@@ -94,16 +97,16 @@ export class FootprintCollider {
    * or comes within `radius` of its walls. Elevated skybridges (`minY >= elevation + clearance`)
    * can be walked underneath freely.
    */
-  hit(x: number, y: number, radius: number, elevation = 0, clearance = WALK_CLEARANCE_M): Building | null {
+  hit(x: number, y: number, radius: number, elevation = 0, clearance = WALK_CLEARANCE_M): boolean {
     const list = this.cells.get(`${this.cell(x)},${this.cell(y)}`);
-    if (!list) return null;
+    if (!list) return false;
     for (const vi of list) {
       const v = this.volumes[vi];
       if (elevation + clearance <= v.minY || elevation >= v.maxY) continue;
       if (x < v.minX - radius || x > v.maxX + radius || y < v.minZ - radius || y > v.maxZ + radius) continue;
-      if (hitsSolidPolygon(x, y, radius, v.footprint, v.holes)) return v.building;
+      if (hitsSolidPolygon(x, y, radius, v.footprint, v.holes)) return true;
     }
-    return null;
+    return false;
   }
 
   /** Building whose footprint (at any height) contains (x, y) — useful for map clicks. */

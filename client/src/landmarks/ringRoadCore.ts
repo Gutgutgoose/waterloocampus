@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { Building, ParkingLot, Vec2, WorldData } from "@wc/shared";
 import type { PavementIndex } from "../pavement";
+import type { Obstacle } from "../collision";
 import { Terrain } from "../terrain";
 import { isInColleges } from "./colleges";
 import { isInColumbiaNorth } from "./columbiaNorth";
@@ -29,6 +30,8 @@ import {
   buildRingRoadCoreSE,
 } from "./ringRoadCoreSE";
 import { isInRingRoadCore, type NeighborVolume } from "./ringRoadCoreShared";
+import { buildCoreDetails } from "./ringRoadDetails";
+import { buildCoreFurniture } from "./ringRoadFurniture";
 import { RING_ROAD_CORE_SAT_TREES } from "./ringRoadCoreTrees";
 
 export { isInRingRoadCore } from "./ringRoadCoreShared";
@@ -83,6 +86,7 @@ const CORE_TREES: SurveyedTree[] = RING_ROAD_CORE_SAT_TREES.map(([e, n, k, h]) =
 
 export interface RingRoadCoreResult {
   group: THREE.Group;
+  obstacles: Obstacle[];
   handledIds: Set<string>;
   handledParkingIds: Set<string>;
 }
@@ -134,6 +138,7 @@ export function buildRingRoadCoreLandmarks(
 
   // 2. Zones 3, 4 & 5 (Central Science/QNC + South Arts/Env/DP/SCH + East Core Engineering + CPH Overpass)
   buildRingRoadCoreSE(districtBuildings, allNeighborVols, buckets, terrain);
+  buildCoreDetails(buckets, terrain);
 
   // 3. Verified ground-level building entrances on non-bridge/non-shelter core buildings
   const entranceBuildings = districtBuildings.filter((b) => !ALL_SKIP_ENTRANCE_IDS.has(b.id));
@@ -151,7 +156,10 @@ export function buildRingRoadCoreLandmarks(
   buildEastParkingLots(coreLots, buckets, pavement, terrain, nearBldgs, 4109);
 
   // 5. All 433 Google-Maps-satellite-verified trees inside Ring Road Core
-  buildSurveyedTrees(CORE_TREES, buckets, pavement, terrain, nearBldgs, coreLots, 8821);
+  const trunks: Vec2[] = [];
+  buildSurveyedTrees(CORE_TREES, buckets, pavement, terrain, nearBldgs, coreLots, 8821, trunks);
+  const obstacles: Obstacle[] = [];
+  const furniture = buildCoreFurniture(world, nearBldgs, pavement, terrain, buckets, trunks, obstacles);
 
   // 6. Finalize merged architectural/parking/tree meshes
   finalizeEastBuckets(buckets, group, "ring-road-core", maxAnisotropy);
@@ -179,10 +187,13 @@ export function buildRingRoadCoreLandmarks(
       if (e >= 16 && e <= 88 && n >= -160 && n <= -102) return true;
       // Keep Peter Russell Rock Garden crushed-stone display plaza clear
       if (e >= -42 && e <= -10 && n >= 112 && n <= 146) return true;
+      for (const [x, y, r] of furniture) {
+        if ((x - e) ** 2 + (y - n) ** 2 < (r + 0.25) ** 2) return true;
+      }
       return false;
     },
   );
   if (grass) group.add(grass);
 
-  return { group, handledIds, handledParkingIds };
+  return { group, handledIds, handledParkingIds, obstacles };
 }

@@ -24,6 +24,10 @@ Controls: click to walk, WASD to move, Shift to run, Space to jump, Esc to relea
 
 ## Ring Road details
 
+The [model library](docs/ring-road/) includes ten GLB files, a GeoJSON layer of placed sites,
+and source credits. Run `npm run models` to build the standalone viewer at
+`dist/Waterloo-Model-Library.html`.
+
 Open the [Arts Quad sign](http://localhost:5173/?pos=135.36,-108.45&yaw=1.32&pitch=-0.048&fp=1&overlay=0),
 [MC Egg fountain](http://localhost:5173/?pos=-21.64,133.55&yaw=0.433&pitch=-0.126&fp=1&overlay=0)
 or [bike parking near Physics](http://localhost:5173/?pos=69.64,-0.42&yaw=-0.32&pitch=-0.24&fp=1&overlay=0)

@@ -6,6 +6,7 @@
     "dev": "npm run dev -w client",
     "dev:server": "npm run dev -w server",
     "build": "npm run build -w client",
+    "models": "node tools/model-library/build.mjs",
     "typecheck": "npm run typecheck -w client && npm run typecheck -w server",
     "data": "python tools/fetch_osm.py",
     "data:terrain": "python tools/fetch_terrain.py",

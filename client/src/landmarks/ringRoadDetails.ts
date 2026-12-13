@@ -42,7 +42,7 @@ export class DetailFrame {
 
 // OSM n11272277599, between Grad House and the Arts Quad. Face away from Dana Porter.
 export const SIGN: Vec2 = [128.09, -106.58];
-const SIGN_YAW = 1.32;
+export const SIGN_YAW = 1.32;
 
 function buildSign(buckets: EastBuckets, terrain: Terrain): void {
   const { minY, medY, maxY } = ringTerrainRange(orientedRectRing(...SIGN, 9.2, 0.86, SIGN_YAW), terrain);
@@ -74,7 +74,7 @@ function buildSign(buckets: EastBuckets, terrain: Terrain): void {
 // Bruce Watson's "Break" (MC Egg): centre and long edge of the basin from OSM w182450369.
 // The split shell, plinth and water are stylised geometry, not a scan.
 export const EGG: Vec2 = [-23.69, 138.01];
-const EGG_YAW = 0.433;
+export const EGG_YAW = 0.433;
 
 function buildEgg(buckets: EastBuckets, terrain: Terrain): void {
   const { minY, maxY } = ringTerrainRange(orientedRectRing(...EGG, 3.5, 3.04, EGG_YAW), terrain);

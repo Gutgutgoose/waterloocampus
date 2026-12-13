@@ -2,38 +2,129 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Waterloo Campus</title>
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
-  <body>
-    <canvas id="scene"></canvas>
+  <body class="loading">
+    <canvas id="scene" tabindex="-1" aria-label="Explore the University of Waterloo"></canvas>
+
     <div id="hud">
-      <div id="place"></div>
-      <div id="coords"></div>
+      <div class="location panel">
+        <svg class="location-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
+        <div class="place-label">
+          <div id="mode">Waterloo</div>
+          <div id="place">Arts Quad</div>
+        </div>
+      </div>
+      <div id="coords" hidden></div>
+      <button id="open-map" aria-label="Campus map" aria-keyshortcuts="M">
+        <canvas id="minimap"></canvas>
+        <span class="panel">Map <kbd>M</kbd></span>
+      </button>
+
+      <div class="bottom">
+        <div id="notice" role="status" class="panel" hidden></div>
+        <div id="route" class="panel" hidden><span></span><strong></strong></div>
+        <div class="hint" id="intro">WASD to walk <i></i> Drag to look <i></i> Shift to run <i></i> Space to jump</div>
+        <div class="hint" id="unlock">Esc to release the mouse</div>
+        <nav id="dock" class="panel" aria-label="Explorer controls">
+          <button data-action="tour" aria-pressed="false" aria-keyshortcuts="T">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="14" cy="4" r="2"/><path d="m7 22 4-7 4 2 1 5M5 12l2-4 5-1 4 5 3 1M12 7l-1 8"/></svg>
+            <span>Auto walk</span><kbd>T</kbd>
+          </button>
+          <button data-action="bike" aria-pressed="false" aria-keyshortcuts="B">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.3" cy="16.4" r="3.7"/><circle cx="18.7" cy="16.4" r="3.7"/><path d="m5.3 16.4 4.2-7h6.8L12 16.4H5.3m6.7 0L8.6 6.8H6.8m0 0h4.1m7.8 9.6L15.6 5H19"/></svg>
+            <span>Bike</span><kbd>B</kbd>
+          </button>
+          <button data-action="outfit" aria-keyshortcuts="C">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 3a3.5 3.5 0 0 0 7 0L22 6l-2.2 5-2.3-.9V21h-11V10.1L4.2 11 2 6Z"/></svg>
+            <span>Outfit</span><kbd>C</kbd>
+          </button>
+          <button data-action="view" aria-label="Switch first or third person" aria-pressed="false" aria-keyshortcuts="V">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3.2"/></svg>
+            <span>View</span><kbd>V</kbd>
+          </button>
+          <button data-action="help" aria-label="How to play" title="How to play" aria-keyshortcuts="/">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.4"/><path d="M9.4 9a2.6 2.6 0 1 1 4.4 1.9C12.7 12 12 12.2 12 13.9M12 17h.02"/></svg>
+          </button>
+        </nav>
+      </div>
+      <div id="stick" aria-label="Move joystick"><div></div></div>
+      <button id="jump" aria-label="Jump"><svg viewBox="0 0 24 24"><path d="M12 18V4M5 11l7-7 7 7M6 21h12"/></svg></button>
     </div>
-    <canvas id="minimap" title="Open map (M)"></canvas>
-    <div id="bigmap-back" class="hidden">
-      <div class="bigmap" role="dialog" aria-label="Campus map">
-        <canvas></canvas>
+
+    <dialog id="bigmap-back" aria-labelledby="map-title">
+      <div class="bigmap">
+        <header>
+          <h2 id="map-title">Campus map</h2>
+          <select aria-label="Choose a landmark"><option value="">Choose a landmark</option></select>
+          <button class="close" aria-label="Close map" data-close>×</button>
+        </header>
+        <canvas aria-label="Select a destination on the map"></canvas>
         <div class="bigmap-foot">
-          <div class="bigmap-name hint"></div>
+          <div class="bigmap-name" aria-live="polite"></div>
           <div class="bigmap-btns">
-            <button class="btn solid" data-go disabled>Teleport</button>
-            <button class="btn" data-close>Close</button>
+            <button class="btn" data-go disabled>Teleport</button>
+            <button class="btn solid" data-walk disabled>Walk there</button>
           </div>
         </div>
       </div>
-    </div>
-    <div id="overlay" class="loading">
-      <h1>Waterloo Campus</h1>
-      <div id="loading-wrap" role="progressbar" aria-label="Loading campus" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-        <div id="loading-bar"><div id="loading-fill"></div></div>
-        <div id="loading-pct">0%</div>
+    </dialog>
+
+    <dialog id="outfit" aria-labelledby="outfit-title">
+      <header>
+        <h2 id="outfit-title">Your explorer</h2>
+        <button class="close" aria-label="Close outfit" data-close>×</button>
+      </header>
+      <div class="closet">
+        <div class="mirror">
+          <canvas id="model" aria-label="Drag to turn your explorer"></canvas>
+          <button data-spin>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8c-4 1-5 2-5 4 0 3 5 5 10 5s10-2 10-5c0-2-2-4-7-4m3-3-3 3 3 3"/></svg>
+            Turn around
+          </button>
+        </div>
+        <div class="choices">
+          <fieldset><legend>Style</legend><div data-options="style"></div></fieldset>
+          <fieldset><legend>Hair</legend><div data-options="hair"></div></fieldset>
+          <fieldset><legend>Skin tone</legend><div data-options="skin"></div></fieldset>
+          <fieldset><legend>Hoodie</legend><div data-options="jacket"></div></fieldset>
+          <fieldset><legend>Backpack &amp; cap</legend><div data-options="bag"></div></fieldset>
+          <label><input id="glasses" type="checkbox"/> Glasses</label>
+        </div>
       </div>
-      <p id="status">Downloading campus data…</p>
-      <p class="keys">Click to play · WASD move · Mouse look · Shift run · Space jump · V first/third person · M map (click to teleport) · Esc release mouse</p>
+      <footer><button class="btn" data-reset>Reset</button><button class="btn solid" data-done>Save outfit</button></footer>
+    </dialog>
+
+    <dialog id="help" aria-labelledby="help-title">
+      <header><h2 id="help-title">How to play</h2><button class="close" data-close aria-label="Close controls">×</button></header>
+      <dl>
+        <dt>Move</dt><dd>W A S D or arrows</dd>
+        <dt>Run / jump</dt><dd>Shift / Space</dd>
+        <dt>Look around</dt><dd>Drag or click to lock</dd>
+        <dt>Release mouse</dt><dd>Esc</dd>
+        <dt>Zoom</dt><dd>Scroll</dd>
+        <dt>First / third person</dt><dd>V</dd>
+        <dt>Ride / dismount</dt><dd>B · steer with A / D</dd>
+        <dt>Change outfit</dt><dd>C</dd>
+        <dt>Map</dt><dd>M · walk or teleport</dd>
+        <dt>Walk to next stop</dt><dd>T · move to take over</dd>
+      </dl>
+      <p class="touch-help">Drag the stick to move. Push it past the rim to run. Swipe the campus to look around.</p>
+    </dialog>
+
+    <div id="overlay">
+      <div class="loading-card">
+        <p class="eyebrow">Campus explorer</p>
+        <h1>Waterloo Campus</h1>
+        <div id="loading-wrap" role="progressbar" aria-label="Loading campus" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div id="loading-bar"><div id="loading-fill"></div></div>
+          <div id="loading-pct">0%</div>
+        </div>
+        <p id="status">Downloading campus data…</p>
+      </div>
     </div>
     <div id="attribution">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors</div>
     <script type="module" src="/src/main.ts"></script>

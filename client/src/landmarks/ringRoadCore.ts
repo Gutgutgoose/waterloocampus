@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { Building, ParkingLot, Vec2, WorldData } from "@wc/shared";
 import type { PavementIndex } from "../pavement";
+import type { Obstacle } from "../collision";
 import { Terrain } from "../terrain";
 import { isInColleges } from "./colleges";
 import { isInColumbiaNorth } from "./columbiaNorth";
@@ -85,6 +86,7 @@ const CORE_TREES: SurveyedTree[] = RING_ROAD_CORE_SAT_TREES.map(([e, n, k, h]) =
 
 export interface RingRoadCoreResult {
   group: THREE.Group;
+  obstacles: Obstacle[];
   handledIds: Set<string>;
   handledParkingIds: Set<string>;
 }
@@ -156,7 +158,8 @@ export function buildRingRoadCoreLandmarks(
   // 5. All 433 Google-Maps-satellite-verified trees inside Ring Road Core
   const trunks: Vec2[] = [];
   buildSurveyedTrees(CORE_TREES, buckets, pavement, terrain, nearBldgs, coreLots, 8821, trunks);
-  const furniture = buildCoreFurniture(world, nearBldgs, pavement, terrain, buckets, trunks);
+  const obstacles: Obstacle[] = [];
+  const furniture = buildCoreFurniture(world, nearBldgs, pavement, terrain, buckets, trunks, obstacles);
 
   // 6. Finalize merged architectural/parking/tree meshes
   finalizeEastBuckets(buckets, group, "ring-road-core", maxAnisotropy);
@@ -192,5 +195,5 @@ export function buildRingRoadCoreLandmarks(
   );
   if (grass) group.add(grass);
 
-  return { group, handledIds, handledParkingIds };
+  return { group, handledIds, handledParkingIds, obstacles };
 }

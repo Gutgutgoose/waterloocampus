@@ -151,7 +151,10 @@ export class Terrain {
   private lidarHeights: Float32Array | null = null;
   private a01LotMask: Uint8Array | null = null;
   private roadBridges: RoadBridgeSpan[] = [];
-  private walks?: { surface: Terrain; pavement: PavementIndex; sidewalkLift: number; footwayLift: number };
+  private walks?: {
+    surface: Terrain; pavement: PavementIndex; sidewalkLift: number; footwayLift: number;
+    cycleLift: number; roadLift: number;
+  };
   private readonly invSpanE: number;
   private readonly invSpanN: number;
   private buildingStatsCache = new WeakMap<Building, FootprintTerrainStats>();
@@ -1762,8 +1765,14 @@ export class Terrain {
   }
 
   /** Concrete and its joints use a separate surface on the same grid as the ground. */
-  buildWalkwaySurface(paths: Path[], pavement: PavementIndex, sidewalkLift: number, footwayLift: number): Terrain {
-    if (this.isFlat) return this;
+  buildWalkwaySurface(
+    paths: Path[], pavement: PavementIndex, sidewalkLift: number, footwayLift: number, cycleLift: number, roadLift: number,
+  ): Terrain {
+    const offsets = { pavement, sidewalkLift, footwayLift, cycleLift, roadLift };
+    if (this.isFlat) {
+      this.walks = { surface: this, ...offsets };
+      return this;
+    }
     const { grid, weights } = this.fitA01Grade(paths, "walk");
     // Keep clearance across each whole triangle. At least 4 cm of the concrete
     // lift remains above grade, and the 35 cm skirt still reaches into the lawn.
@@ -1772,19 +1781,20 @@ export class Terrain {
       grid[idx] = Math.max(ground - 0.13, Math.min(ground + 0.22, grid[idx]));
     }
     const surface = new Terrain(this.meta, this.cols, this.rows, grid);
-    this.walks = { surface, pavement, sidewalkLift, footwayLift };
+    this.walks = { surface, ...offsets };
     return surface;
   }
 
   /** Walking height follows the concrete grade and any elevated road bridge deck. */
   surfaceHeightAt(east: number, north: number): number {
     let y = this.heightAt(east, north);
-    if (this.walks && pointInRing(east, north, A01_GUARD)) {
-      const { pavement, surface, sidewalkLift, footwayLift } = this.walks;
-      if (pavement.inPathMask(east, north, MASK_CONCRETE_WALK)
-        && !pavement.inPathMask(east, north, MASK_ANY_ROAD) && !pavement.inParking(east, north)) {
+    // Concrete is raised everywhere, even where the A01 smoothing pass leaves the grid unchanged.
+    if (this.walks && !this.walks.pavement.inParking(east, north)) {
+      const { pavement, surface, sidewalkLift, footwayLift, cycleLift, roadLift } = this.walks;
+      if (pavement.inPathMask(east, north, MASK_ANY_ROAD)) y += roadLift;
+      else if (pavement.inPathMask(east, north, MASK_CONCRETE_WALK)) {
         y = surface.heightAt(east, north) + (pavement.inPathMask(east, north, PATH_KIND_BIT.sidewalk) ? sidewalkLift : footwayLift);
-      }
+      } else if (pavement.inPathMask(east, north, MASK_WALKWAY)) y += cycleLift;
     }
     for (let i = 0; i < this.roadBridges.length; i++) {
       const br = this.roadBridges[i];

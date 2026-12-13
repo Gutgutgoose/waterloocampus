@@ -1,0 +1,126 @@
+import type { Path } from "@wc/shared";
+import type { FootprintCollider } from "./collision";
+import type { Terrain } from "./terrain";
+
+export interface Stop {
+  name: string;
+  e: number;
+  n: number;
+  yaw: number;
+}
+
+/** Arrival points are on open ground facing the landmark, not at building centroids. */
+export const destinations: Stop[] = [
+  { name: "Waterloo sign", e: 139.21, n: -110.95, yaw: 0.74 },
+  { name: "Physics", e: 69.01, n: -2.86, yaw: -0.32 },
+  { name: "MC Egg", e: -20.43, n: 132.4, yaw: 0.14 },
+  { name: "Student Life Centre", e: -128.12, n: 98.93, yaw: 0.78 },
+  { name: "Davis Centre", e: 92.01, n: 151.66, yaw: 0.14 },
+  { name: "Engineering 7", e: 319.47, n: 233.18, yaw: 0.68 },
+];
+
+export interface Waypoint {
+  e: number;
+  n: number;
+  links: Waypoint[];
+}
+
+export function distance(a: Waypoint, b: Waypoint): number {
+  return Math.hypot(a.e - b.e, a.n - b.n);
+}
+
+/** A shared graph for walking directions and nearby pedestrians. Split long
+ * footpaths so the closest entry point isn't necessarily a faraway junction. */
+export class Walkways {
+  readonly nodes: Waypoint[];
+
+  constructor(paths: Path[], private terrain: Terrain, private collider: FootprintCollider) {
+    const points = new Map<string, Waypoint>();
+    function node(e: number, n: number): Waypoint {
+      const key = e + "," + n;
+      let v = points.get(key);
+      if (!v) { v = { e, n, links: [] }; points.set(key, v); }
+      return v;
+    }
+    for (const path of paths) {
+      if (path.bridge || !["footway", "sidewalk", "crossing", "cycleway"].includes(path.kind)) continue;
+      for (let i = 1; i < path.points.length; i++) {
+        const [e, n] = path.points[i - 1], [x, y] = path.points[i];
+        const parts = Math.ceil(Math.hypot(x - e, y - n) / 5);
+        let from = node(e, n);
+        for (let k = 1; k <= parts; k++) {
+          const to = k === parts ? node(x, y) : node(e + (x - e) * k / parts, n + (y - n) * k / parts);
+          if (!from.links.includes(to) && this.clear(from.e, from.n, to.e, to.n)) {
+            from.links.push(to);
+            to.links.push(from);
+          }
+          from = to;
+        }
+      }
+    }
+    this.nodes = [...points.values()].filter(node => node.links.length);
+  }
+
+  private clear(e: number, n: number, x: number, y: number): boolean {
+    const d = Math.hypot(x - e, y - n), samples = Math.max(1, Math.ceil(d / 0.75));
+    let last = this.terrain.surfaceHeightAt(e, n);
+    for (let i = 0; i <= samples; i++) {
+      const u = e + (x - e) * i / samples, v = n + (y - n) * i / samples;
+      const h = this.terrain.surfaceHeightAt(u, v);
+      if (Math.abs(h - last) > 0.43 || this.collider.hit(u, v, 0.56, h)) return false;
+      last = h;
+    }
+    return true;
+  }
+
+  private nearest(e: number, n: number, limit: number): Waypoint | undefined {
+    let best;
+    for (const node of this.nodes) {
+      const d = (node.e - e) ** 2 + (node.n - n) ** 2;
+      if (d >= limit * limit || !this.clear(e, n, node.e, node.n)) continue;
+      best = node;
+      limit = Math.sqrt(d);
+    }
+    return best;
+  }
+
+  /** A* to the closest reachable path. A marker can be in a building or lawn,
+   * so retain the nearest reachable approach instead of walking through walls. */
+  route(e: number, n: number, x: number, y: number): Waypoint[] | undefined {
+    const start = this.nearest(e, n, 30);
+    if (!start) return;
+    const estimate = (p: Waypoint) => Math.hypot(p.e - x, p.n - y);
+    const frontier = new Set([start]);
+    const cost = new Map([[start, 0]]);
+    const priority = new Map([[start, estimate(start)]]);
+    const previous = new Map<Waypoint, Waypoint>();
+    let end = start;
+    while (frontier.size) {
+      let best = Infinity, next = start;
+      for (const node of frontier) {
+        const rank = priority.get(node)!;
+        if (rank < best) { best = rank; next = node; }
+      }
+      frontier.delete(next);
+      if (estimate(next) < estimate(end)) end = next;
+      if (estimate(end) <= 2.5) break;
+      for (const link of next.links) {
+        const value = cost.get(next)! + distance(next, link);
+        if (value >= (cost.get(link) ?? Infinity)) continue;
+        previous.set(link, next);
+        cost.set(link, value);
+        priority.set(link, value + estimate(link));
+        frontier.add(link);
+      }
+    }
+    if (estimate(end) > 32) return;
+    const result = [end];
+    for (let prev = previous.get(end); prev; prev = previous.get(prev)) result.push(prev);
+    result.reverse();
+    if (estimate(end) > 0.3 && estimate(end) < 5 && this.clear(end.e, end.n, x, y)) {
+      result.push({ e: x, n: y, links: [] });
+    }
+    if (result.length >= 2 && this.clear(e, n, result[1].e, result[1].n)) result.shift();
+    return result;
+  }
+}

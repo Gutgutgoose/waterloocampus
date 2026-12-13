@@ -1,6 +1,7 @@
 import type { WorldData } from "@wc/shared";
 import type { MapBounds } from "./bounds";
 import type { FootprintCollider } from "./collision";
+import { destinations, type Stop, type Waypoint } from "./walkways";
 
 // Muted, label-free map style.
 const COLORS = {
@@ -27,16 +28,16 @@ const COLORS = {
 
 const BAKE_SCALE = 1.5; // bake-canvas pixels per metre (minimap source image)
 const PAD_M = 60;
-const MINI_RADIUS_M = 150; // metres from the centre to the minimap's edge
+const MINI_RADIUS_M = 105; // metres from the centre to the minimap's edge
 const BIG_MARGIN_PX = 0;
 
 interface Bounds { minX: number; minY: number; maxX: number; maxY: number }
 
 export interface MapCallbacks {
   /** Called with local (east, north) metres when the user presses Teleport. */
-  onTeleport(east: number, north: number): void;
+  onTeleport(east: number, north: number, yaw?: number): void;
+  onWalk(east: number, north: number, label: string): boolean;
   onOpen(): void;
-  onClose(): void;
 }
 
 /**
@@ -63,7 +64,8 @@ export class CampusMap {
   private dpr = 1;
 
   private dirty = true;
-  private marker: { x: number; y: number } | null = null;
+  private marker: { x: number; y: number; stop?: Stop } | null = null;
+  private route: Waypoint[] = [];
   private player = { x: 0, y: 0, yaw: 0 };
 
   constructor(
@@ -71,9 +73,12 @@ export class CampusMap {
     private collider: FootprintCollider,
     private mini: HTMLCanvasElement,
     private ui: {
-      back: HTMLElement;
+      back: HTMLDialogElement;
+      open: HTMLButtonElement;
       canvas: HTMLCanvasElement;
       name: HTMLElement;
+      places: HTMLSelectElement;
+      walk: HTMLButtonElement;
       go: HTMLButtonElement;
       close: HTMLButtonElement;
     },
@@ -123,15 +128,32 @@ export class CampusMap {
     this.resize();
     addEventListener("resize", () => this.resize());
 
-    mini.addEventListener("click", () => this.setOpen(true));
+    ui.open.addEventListener("click", () => this.setOpen(true));
+    for (const d of destinations) ui.places.add(new Option(d.name, d.name));
+    ui.places.addEventListener("change", () => {
+      const stop = destinations.find(d => d.name === ui.places.value);
+      this.marker = stop ? { x: stop.e, y: stop.n, stop } : null;
+      this.updateFooter();
+      this.dirty = true;
+    });
+    ui.walk.addEventListener("click", () => {
+      if (!this.marker) return;
+      const { x, y } = this.marker;
+      this.updateFooter();
+      if (this.cb.onWalk(x, y, ui.name.textContent!)) this.setOpen(false);
+      else ui.name.textContent = "No connected walking path. Try another pin or teleport.";
+    });
     ui.close.addEventListener("click", () => this.setOpen(false));
     ui.go.addEventListener("click", () => this.teleport());
     ui.back.addEventListener("pointerdown", (e) => { if (e.target === ui.back) this.setOpen(false); });
+    ui.back.addEventListener("cancel", () => this.setOpen(false));
     addEventListener("keydown", (e) => {
-      if (e.repeat) return;
-      if (e.code === "KeyM") this.setOpen(!this.open);
-      else if (this.open && e.code === "Escape") this.setOpen(false);
-      else if (this.open && e.code === "Enter" && this.marker) this.teleport();
+      if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+      if (e.code === "KeyM" && (this.open || !document.querySelector("dialog[open]"))) {
+        // Do not let the M also type into the newly focused landmark selector.
+        e.preventDefault();
+        this.setOpen(!this.open);
+      }
     });
     this.bindBigMapInput();
   }
@@ -139,20 +161,18 @@ export class CampusMap {
   setOpen(open: boolean): void {
     if (open === this.open) return;
     this.open = open;
-    this.ui.back.classList.toggle("hidden", !open);
     if (open) {
-      if (document.pointerLockElement) document.exitPointerLock();
+      this.cb.onOpen();
+      this.ui.back.showModal();
       this.resize();
       this.updateFooter();
-      this.cb.onOpen();
-    } else {
-      this.cb.onClose();
-    }
+    } else this.ui.back.close();
   }
 
   /** Call once per frame with the player's position and the camera heading. */
-  update(east: number, north: number, yaw: number): void {
+  update(east: number, north: number, yaw: number, route: Waypoint[]): void {
     this.player = { x: east, y: north, yaw };
+    this.route = route;
     this.drawMini();
     if (this.open && this.dirty) this.drawBig();
   }
@@ -236,6 +256,24 @@ export class CampusMap {
     return c;
   }
 
+  private drawRoute(g: CanvasRenderingContext2D, px: number, py: number, scale: number): void {
+    if (!this.route.length) return;
+    g.save();
+    g.beginPath();
+    g.moveTo(px, py);
+    for (const dest of this.route) {
+      g.lineTo(px + (dest.e - this.player.x) * scale, py - (dest.n - this.player.y) * scale);
+    }
+    g.lineJoin = "round";
+    g.strokeStyle = "#483f22";
+    g.lineWidth = 5 * this.dpr;
+    g.stroke();
+    g.strokeStyle = "#ffca2d";
+    g.lineWidth = 3 * this.dpr;
+    g.stroke();
+    g.restore();
+  }
+
   private drawMini(): void {
     const g = this.miniCtx, size = this.mini.width, half = size / 2;
     const { x, y, yaw } = this.player;
@@ -263,11 +301,14 @@ export class CampusMap {
     g.strokeStyle = COLORS.borderStroke;
     g.lineWidth = 1.5 * u;
     g.strokeRect(rx, ry, rw, rh);
+    this.drawRoute(g, 0, 0, pxPerM);
     g.setTransform(1, 0, 0, 1, half, half);
 
     // Marker, pinned to the rim when it's off the minimap.
-    if (this.marker) {
-      const vx = (this.marker.x - x) * pxPerM, vy = -(this.marker.y - y) * pxPerM;
+    const end = this.route.at(-1);
+    const marker = end ? { x: end.e, y: end.n } : this.marker;
+    if (marker) {
+      const vx = (marker.x - x) * pxPerM, vy = -(marker.y - y) * pxPerM;
       const c = Math.cos(yaw), s = Math.sin(yaw);
       let mx = vx * c - vy * s, my = vx * s + vy * c;
       const max = half - 12 * u, len = Math.hypot(mx, my);
@@ -337,6 +378,16 @@ export class CampusMap {
     g.strokeRect(bx, by, bw, bh);
 
     const px = s * this.player.x + tx, py = -s * this.player.y + ty;
+    this.drawRoute(g, px, py, s);
+    for (const stop of destinations) {
+      g.beginPath();
+      g.arc(tx + stop.e * s, ty - stop.n * s, 4.5 * u, 0, 2 * Math.PI);
+      g.strokeStyle = "#212633";
+      g.lineWidth = 1.6 * u;
+      g.fillStyle = "#ffca2d";
+      g.fill();
+      g.stroke();
+    }
     g.fillStyle = COLORS.cone;
     g.save();
     g.translate(px, py);
@@ -361,7 +412,7 @@ export class CampusMap {
     const { minX, minY, maxX, maxY } = this.bounds;
     const aspect = (maxX - minX) / (maxY - minY);
     const maxW = Math.min(innerWidth * 0.92, 900) - 20;
-    const maxH = Math.min(innerHeight * 0.74, 700);
+    const maxH = Math.max(140, Math.min(innerHeight - (innerWidth < 640 ? 218 : 174), 700));
     const cssW = Math.min(maxW, maxH * aspect);
     c.style.width = `${Math.round(cssW)}px`;
     c.style.height = `${Math.round(cssW / aspect)}px`;
@@ -381,7 +432,8 @@ export class CampusMap {
       const { s, tx, ty } = this.bigTransform();
       const rawX = (x - tx) / s;
       const rawY = (ty - y) / s;
-      this.marker = {
+      const stop = destinations.find(d => Math.hypot(d.e - rawX, d.n - rawY) * s < 9 * this.dpr);
+      this.marker = stop ? { x: stop.e, y: stop.n, stop } : {
         x: Math.max(this.bounds.minX + 1, Math.min(this.bounds.maxX - 1, rawX)),
         y: Math.max(this.bounds.minY + 1, Math.min(this.bounds.maxY - 1, rawY)),
       };
@@ -391,11 +443,12 @@ export class CampusMap {
   }
 
   private updateFooter(): void {
-    const { name, go } = this.ui;
+    const { name, go, walk, places } = this.ui;
+    places.value = this.marker?.stop?.name ?? "";
+    walk.disabled = go.disabled = !this.marker;
     if (!this.marker) {
       name.textContent = "Click the map to drop a marker";
       name.classList.add("hint");
-      go.disabled = true;
       return;
     }
     const { x, y } = this.marker;
@@ -406,14 +459,14 @@ export class CampusMap {
       const near = this.collider.nearestNamed(x, y, 30);
       label = near ? `Near ${near.name}` : "Open ground";
     }
-    name.textContent = label;
+    name.textContent = this.marker.stop?.name ?? label;
     name.classList.remove("hint");
-    go.disabled = false;
   }
 
   private teleport(): void {
     if (!this.marker) return;
-    this.cb.onTeleport(this.marker.x, this.marker.y);
+    this.cb.onTeleport(this.marker.x, this.marker.y, this.marker.stop?.yaw);
+    this.marker = null;
     this.setOpen(false);
   }
 }

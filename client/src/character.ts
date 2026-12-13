@@ -1,82 +1,241 @@
 import * as THREE from "three";
+import { Bicycle } from "./bicycle";
+import { groundShadow, Joint } from "./joint";
 
-/**
- * Low-poly student built from boxes: gold hoodie, jeans, backpack.
- * Origin is at the feet and the model faces -Z (the same "forward" as the camera).
- */
+export const colors = {
+  jacket: [0xffbf22, 0xcb4a43, 0x388b80, 0x779edf, 0x8766bf, 0xf7f1dc, 0x273044],
+  skin: [0xffddbc, 0xf0b687, 0xcf8c5f, 0xae6b47, 0x84482e, 0x573124],
+  hair: [0x302428, 0x663f2c, 0xad4b28, 0xe9b45b, 0xf5eee4, 0x202432],
+  bag: [0x23324a, 0x256b65, 0xb45631, 0x613c61, 0xe9aa29],
+};
+export const headwear = ["Cap", "Toque", "Curls", "Bun"] as const;
+export interface Look {
+  jacket: number;
+  skin: number;
+  hair: number;
+  bag: number;
+  style: typeof headwear[number];
+  glasses: boolean;
+}
+export const defaultLook: Look = {
+  jacket: colors.jacket[0], skin: colors.skin[1], hair: colors.hair[0],
+  bag: colors.bag[0], style: "Cap", glasses: false,
+};
+const ink = 0x191e28, denim = 0x36435a, white = 0xfff8e8, gold = 0xffcb3d;
+const SIDE = [-1, 1] as const;
+const LEG = 0.39, ARM = 0.285;
+const shade = (color: number) => new THREE.Color(color).multiplyScalar(0.64).getHex();
+
+function student(parent: THREE.Group, look: Look, simple: boolean) {
+  const { jacket, skin, hair, bag, style, glasses } = look;
+  const rib = shade(jacket);
+  const hips = new Joint(parent);
+  const body = new Joint(hips);
+  body.box(jacket, [0, 0.243, 0], [0.468, 0.575, 0.327]);
+  body.box(rib, [0, -0.003, 0], [0.464, 0.098, 0.327]);
+  body.oval(jacket, [0, 0.507, 0.073], [0.524, 0.232, 0.429]);
+  body.oval(rib, [0, 0.553, 0.098], [0.455, 0.173, 0.36]);
+  body.oval(skin, [0, 0.571, -0.009], [0.18, 0.224, 0.196]);
+  body.box(bag, [0, 0.21, 0.208], [0.388, 0.491, 0.21]);
+  body.box(shade(bag), [0, 0.115, 0.314], [0.336, 0.223, 0.109]);
+
+  if (!simple) {
+    // Hoodie pocket, contrast drawcords, bottle and stitched W on the daypack.
+    body.box(rib, [0, 0.12, -0.154], [0.37, 0.15, 0.043]);
+    body.box(jacket, [0, 0.117, -0.161], [0.36, 0.137, 0.043]);
+    for (const s of SIDE) {
+      body.rod(white, [s * 0.066, 0.512, -0.132], [s * 0.055, 0.342, -0.181], 0.008);
+      body.rod(bag, [s * 0.176, 0.518, -0.102], [s * 0.201, 0.092, -0.122], 0.032);
+      body.box(white, [s * 0.18, 0.302, -0.158], [0.048, 0.039, 0.014]);
+      body.box(gold, [s * 0.07, 0.332, 0.319], [0.033, 0.124, 0.014], 0, -s * 0.35);
+      body.box(gold, [s * 0.024, 0.321, 0.319], [0.033, 0.097, 0.014], 0, s * 0.47);
+      body.box(ink, [s * 0.145, 0.041, 0.33], [0.042, 0.066, 0.034]);
+    }
+    body.box(0xb69763, [0, 0.195, 0.36], [0.278, 0.012, 0.018]);
+    body.box(gold, [0.087, 0.163, 0.375], [0.02, 0.06, 0.016]);
+    body.rod(0x77cee1, [-0.215, 0.078, 0.211], [-0.215, 0.312, 0.211], 0.048);
+    body.rod(white, [-0.215, 0.31, 0.211], [-0.215, 0.353, 0.211], 0.034);
+    body.box(bag, [-0.206, 0.097, 0.21], [0.122, 0.172, 0.138]);
+  }
+
+  const head = new Joint(body, 0, 0.565, -0.019);
+  head.box(skin, [0, 0.202, 0], [0.416, 0.414, 0.403]);
+  head.oval(hair, [0, 0.254, 0.092], [0.466, 0.429, 0.316]);
+  head.oval(hair, [0, 0.349, 0], [0.482, 0.251, 0.477]);
+  const eyes = new Joint(head, 0, 0.186, -0.199);
+  for (const s of SIDE) {
+    head.oval(skin, [s * 0.212, 0.151, 0], [0.075, 0.104, 0.079]);
+    head.oval(hair, [s * 0.19, 0.27, -0.056], [0.085, 0.179, 0.237]);
+    eyes.oval(ink, [s * 0.088, 0, 0], [0.036, 0.063, 0.023]);
+    if (!simple) {
+      eyes.oval(white, [s * 0.088 - 0.004, 0.01, -0.01], [0.012, 0.014, 0.007]);
+      head.box(hair, [s * 0.087, 0.246, -0.199], [0.077, 0.016, 0.018], 0, -s * 0.082);
+      head.rod(0x682f2a, [0, 0.077, -0.199], [s * 0.039, 0.088, -0.201], 0.007);
+      if (glasses) {
+        head.shape(spectacles, ink, [s * 0.089, 0.18, -0.215], [1, 0.88, 1]);
+        head.rod(ink, [s * 0.16, 0.195, -0.21], [s * 0.216, 0.2, -0.005], 0.008);
+      }
+    }
+  }
+  if (glasses) head.box(ink, [0, 0.182, -0.218], [0.04, 0.013, 0.014]);
+  if (style === "Cap") {
+    head.oval(bag, [0, 0.362, -0.01], [0.535, 0.326, 0.526]);
+    head.oval(bag, [0, 0.337, -0.229], [0.5, 0.046, 0.367]);
+    head.oval(gold, [0, 0.523, -0.005], [0.06, 0.029, 0.06]);
+    head.box(gold, [0, 0.407, -0.264], [0.094, 0.066, 0.026]);
+    head.box(gold, [0, 0.337, 0.242], [0.157, 0.03, 0.014]);
+  } else if (style === "Toque") {
+    head.oval(jacket, [0, 0.386, 0], [0.514, 0.413, 0.514]);
+    head.rod(rib, [0, 0.296, 0], [0, 0.408, 0], 0.284);
+    head.oval(white, [0, 0.602, 0.021], [0.14, 0.14, 0.14]);
+    head.box(white, [-0.079, 0.35, -0.255], [0.062, 0.058, 0.044]);
+  } else if (style === "Curls") {
+    for (let i = 0; i < 9; i++) {
+      const t = i * Math.PI * 2 / 9;
+      head.oval(hair, [0.18 * Math.sin(t), 0.354 + 0.024 * Math.cos(3 * t), 0.18 * Math.cos(t)], [0.21, 0.193, 0.215]);
+    }
+    head.oval(hair, [0, 0.416, 0], [0.37, 0.216, 0.38]);
+  } else {
+    head.oval(jacket, [0, 0.428, 0.131], [0.207, 0.155, 0.14]);
+    head.oval(hair, [0, 0.524, 0.164], [0.274, 0.245, 0.258]);
+  }
+
+  const limbs = SIDE.map(s => {
+    const thigh = new Joint(hips, s * 0.113);
+    const calf = new Joint(thigh, 0, -LEG);
+    const foot = new Joint(calf, 0, -LEG);
+    thigh.box(denim, [0, -0.163, 0], [0.201, 0.483, 0.22]);
+    calf.box(denim, [0, -0.145, 0], [0.174, 0.415, 0.18]);
+    foot.box(white, [0, -0.033, -0.05], [0.18, 0.128, 0.303]);
+    const sleeve = new Joint(body, s * 0.277, 0.44);
+    const elbow = new Joint(sleeve, 0, -ARM);
+    sleeve.box(jacket, [0, -0.121, 0], [0.174, 0.383, 0.211]);
+    elbow.box(jacket, [0, -0.076, 0], [0.16, 0.298, 0.179]);
+    elbow.oval(skin, [0, -ARM, 0], [0.125, 0.177, 0.149]);
+    if (!simple) {
+      elbow.box(rib, [0, -0.207, 0], [0.148, 0.062, 0.17]);
+      sleeve.box(white, [s * 0.078, -0.094, 0], [0.025, 0.047, 0.16]);
+      calf.box(shade(denim), [0, -0.336, 0], [0.18, 0.068, 0.185]);
+      foot.box(ink, [0, -0.089, -0.053], [0.186, 0.034, 0.313]);
+      foot.box(jacket, [s * 0.089, -0.027, -0.038], [0.014, 0.041, 0.144], -0.22);
+    }
+    return { thigh, calf, foot, sleeve, elbow };
+  });
+  hips.finish();
+  return { hips, body, head, eyes, limbs };
+}
+const spectacles = new THREE.TorusGeometry(0.073, 0.008, 5, 16);
+
+// A two-link limb: place a foot on the path (or pedal) with the knee bending
+// forwards. The same construction reversed puts an elbow behind the handlebar.
+function bend(forward: number, down: number, length: number): number {
+  return Math.acos(Math.min(1, Math.hypot(forward, down) / (length * 2)));
+}
+
+const { damp, lerp, smoothstep } = THREE.MathUtils;
+const TAU = 2 * Math.PI;
+
+/** Jointed student in metres. The origin is at the soles and local forward is -Z. */
 export class Character {
   readonly root = new THREE.Group();
-  private body = new THREE.Group();
-  private legL = new THREE.Group();
-  private legR = new THREE.Group();
-  private armL = new THREE.Group();
-  private armR = new THREE.Group();
-  private phase = 0;
-  private amp = 0;
+  private shadow = groundShadow(this.root, 0.415, 0.37);
+  private rig: ReturnType<typeof student>;
+  private cycle = 0;
+  private time = 0;
+  private amount = 0;
+  private air = 0;
+  private landing = 0;
+  private airborne = false;
+  private bike?: Bicycle;
 
-  constructor(colors: { hoodie?: number; pants?: number; skin?: number; hair?: number } = {}) {
-    const hoodie = mat(colors.hoodie ?? 0xe4b429);
-    const pants = mat(colors.pants ?? 0x2b3550);
-    const skin = mat(colors.skin ?? 0xe0b48f);
-    const hair = mat(colors.hair ?? 0x2a1d15);
-    const dark = mat(0x1b1b1f);
-    const pack = mat(0x30343c);
+  constructor(look = defaultLook, simple = false) {
+    this.rig = student(this.root, look, simple);
+    this.animate(0, 0, true);
+  }
 
-    this.root.add(this.body);
+  dress(look: Look): void {
+    const { hips } = this.rig;
+    this.root.remove(hips);
+    hips.traverse(o => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
+    this.rig = student(this.root, look, false);
+  }
 
-    // Legs pivot at the hips so they can swing.
-    for (const [leg, x] of [[this.legL, -0.11], [this.legR, 0.11]] as const) {
-      leg.position.set(x, 0.9, 0);
-      leg.add(box(0.18, 0.82, 0.2, pants, 0, -0.41, 0));
-      leg.add(box(0.2, 0.1, 0.3, dark, 0, -0.85, -0.04)); // shoe
-      this.body.add(leg);
-    }
+  animate(dt: number, speed: number, grounded: boolean, riding = false, turn = 0, slope = 0): void {
+    const { hips, body, head, eyes, limbs } = this.rig;
+    this.time += dt;
+    const run = smoothstep(speed, 2, 5);
+    const stride = lerp(1.43, 2.78, run);
+    const travel = speed * dt;
+    if (grounded && !riding) this.cycle = (this.cycle + travel / stride) % 1;
+    this.amount = damp(this.amount, smoothstep(Math.abs(speed), 0.04, 1.25), 18, dt);
+    this.air = damp(this.air, grounded ? 0 : 1, 18, dt);
+    if (this.airborne && grounded) this.landing = 0.083;
+    this.airborne = !grounded;
+    this.landing = damp(this.landing, 0, 14, dt);
+    const walk = this.amount * (1 - this.air);
+    const sway = Math.sin(this.cycle * TAU) * walk;
+    const breath = Math.sin(this.time * 2.35) * (1 - walk);
+    const bob = Math.cos(this.cycle * 2 * TAU) * walk;
+    const lean = turn * this.amount;
+    this.root.rotation.z = lean * (riding ? 0.23 : 0.072);
+    this.root.rotation.x = riding ? slope : 0;
+    this.shadow.rotation.z = -this.root.rotation.z;
+    this.shadow.visible = grounded && !riding;
 
-    this.body.add(box(0.5, 0.64, 0.28, hoodie, 0, 1.22, 0)); // torso
-    this.body.add(box(0.44, 0.08, 0.02, mat(0xc99a1c), 0, 1.0, -0.15)); // hoodie pocket line
-    this.body.add(box(0.38, 0.46, 0.16, pack, 0, 1.24, 0.22)); // backpack
+    if (riding && !this.bike) this.bike = new Bicycle(this.root);
+    const bike = riding ? this.bike : undefined;
+    if (this.bike) this.bike.frame.visible = riding;
+    if (bike) bike.roll(travel);
 
-    // Arms pivot at the shoulders.
-    for (const [arm, x] of [[this.armL, -0.33], [this.armR, 0.33]] as const) {
-      arm.position.set(x, 1.5, 0);
-      arm.add(box(0.15, 0.58, 0.17, hoodie, 0, -0.28, 0));
-      arm.add(box(0.13, 0.12, 0.14, skin, 0, -0.62, 0)); // hand
-      this.body.add(arm);
-    }
+    const height = 0.867 - (0.044 + run * 0.02) * walk - bob * (0.023 + 0.024 * run) - this.landing;
+    hips.position.set(bike ? 0 : -sway * 0.027, bike ? 0.941 : height, bike ? 0.17 : 0);
+    body.position.y = 0.006 * breath;
+    body.rotation.x = bike ? -0.34 : -walk * (0.05 + 0.17 * run) - this.air * 0.13 - this.landing;
+    body.rotation.y = bike ? 0 : Math.cos(TAU * this.cycle) * walk * 0.105;
+    body.rotation.z = bike ? 0 : sway * 0.043;
+    head.rotation.x = -0.76 * body.rotation.x + 0.022 * breath;
+    head.rotation.y = 0.125 * Math.sin(0.95 * this.time) * (1 - walk) - body.rotation.y * 0.6 + turn * 0.19;
+    eyes.scale.y = 0.075 + 0.925 * smoothstep(Math.abs(this.time % 4.7 - 3.2), 0.026, 0.1);
 
-    this.body.add(box(0.3, 0.32, 0.3, skin, 0, 1.73, 0)); // head
-    this.body.add(box(0.32, 0.1, 0.32, hair, 0, 1.91, 0.01)); // hair top
-    this.body.add(box(0.32, 0.2, 0.06, hair, 0, 1.8, 0.14)); // hair back
-    this.body.add(box(0.05, 0.05, 0.02, dark, -0.07, 1.75, -0.155)); // eyes
-    this.body.add(box(0.05, 0.05, 0.02, dark, 0.07, 1.75, -0.155));
-    this.body.add(box(0.36, 0.18, 0.1, hoodie, 0, 1.58, 0.17)); // hood resting on the back
+    limbs.forEach(({ thigh, calf, foot, sleeve, elbow }, i) => {
+      const side = SIDE[i];
+      const phase = (this.cycle + 0.5 * i) % 1;
+      const contact = lerp(0.5, 0.31, run);
+      const swing = Math.max(0, (phase - contact) / (1 - contact));
+      const lift = Math.sin(Math.PI * swing);
+      // Constant backwards speed on the planted part of the stride cancels world motion.
+      const reach = swing ? -Math.cos(swing * Math.PI) : 1 - 2 * phase / contact;
+      let forward = reach * 0.5 * contact * stride * walk;
+      let down = height - 0.106 - lift * walk * (0.136 + 0.224 * run);
+      let toe = -lift * walk * (0.32 + run * 0.57) * (1 - swing);
+      let arm = -reach * walk * (0.53 + run * 0.41);
+      let flex = 0.17 + walk * (0.23 + run * 0.86);
 
-    this.root.traverse((o) => {
-      if (o instanceof THREE.Mesh) o.castShadow = true;
+      if (bike) {
+        const pedal = bike.pedals[i].position;
+        forward = hips.position.z - pedal.z - 0.05;
+        down = hips.position.y - pedal.y - 0.106;
+        toe = 0;
+        const dz = hips.position.z + 0.44 * Math.sin(body.rotation.x) + 0.41;
+        const dy = hips.position.y + 0.44 * Math.cos(body.rotation.x) - 1.065;
+        flex = 2 * bend(dz, dy, ARM);
+        arm = Math.atan2(dz, dy) - body.rotation.x;
+      } else {
+        forward = lerp(forward, -side * 0.285, this.air);
+        down = lerp(down, i ? 0.633 : 0.44, this.air);
+        toe -= 0.31 * this.air;
+        arm = lerp(arm, side * 0.79, this.air);
+        flex = lerp(flex, 0.63, this.air);
+      }
+
+      const knee = bend(forward, down, LEG);
+      thigh.position.x = side * (bike ? 0.14 : 0.113);
+      thigh.rotation.x = Math.atan2(forward, down) + knee;
+      calf.rotation.x = -2 * knee;
+      foot.rotation.x = toe - thigh.rotation.x - calf.rotation.x;
+      sleeve.rotation.x = arm - flex / 2;
+      sleeve.rotation.z = side * (bike ? 0 : 0.064 + this.air * 0.54);
+      elbow.rotation.x = flex;
     });
   }
-
-  /** Swing limbs based on horizontal speed in m/s. */
-  animate(dt: number, speed: number, grounded: boolean): void {
-    const target = speed < 0.1 ? 0 : Math.min(0.95, 0.4 + speed * 0.11);
-    this.amp += (target - this.amp) * Math.min(1, dt * 10);
-    this.phase += dt * (2.2 + speed * 1.6);
-
-    const s = grounded ? Math.sin(this.phase) * this.amp : 0.5;
-    this.legL.rotation.x = s;
-    this.legR.rotation.x = grounded ? -s : -0.3;
-    this.armL.rotation.x = -s * 0.8;
-    this.armR.rotation.x = s * 0.8;
-    this.body.position.y = grounded ? Math.abs(Math.sin(this.phase)) * 0.05 * this.amp : 0;
-  }
-}
-
-function mat(color: number): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ color, roughness: 0.85, flatShading: true });
-}
-
-function box(w: number, h: number, d: number, m: THREE.Material, x: number, y: number, z: number): THREE.Mesh {
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
-  mesh.position.set(x, y, z);
-  return mesh;
 }

@@ -9,11 +9,13 @@
  *   4. Zero upward-facing pavement/asphalt/paint triangles (> 5 mm) below `terrain.heightAt`
  *   5. Split-level / elevated entrance exceptions (walkways/entrances > 1.5 m above a building's min terrain)
  *   6. Torn / overly steep sidewalk triangles (`paths-surfaces` slope > 35 deg)
+ *   7. Walking the landmark circuit, cycling, jumping and blocking at the sign
  *
  * Usage:
  *   npm run verify
  */
 import fs from "node:fs";
+import assert from "node:assert/strict";
 import path from "node:path";
 import * as THREE from "three";
 import type { Vec2, WorldData } from "@wc/shared";
@@ -21,6 +23,11 @@ import { adjustParkingLotsForSidewalks, connectParkingLotsToRoads } from "../cli
 import { A01_GUARD, A01_POLY, Terrain } from "../client/src/terrain";
 import { withA01Access } from "../client/src/a01Access";
 import { buildScene } from "../client/src/world";
+import { FootprintCollider, type Obstacle } from "../client/src/collision";
+import { Player } from "../client/src/player";
+import { WalkGuide } from "../client/src/guide";
+import { Walkways, destinations } from "../client/src/walkways";
+import { SIGN, SIGN_YAW } from "../client/src/landmarks/ringRoadDetails";
 
 const pubDir = path.resolve("client/public");
 
@@ -102,11 +109,51 @@ function polyOverlapSAT(A: [number, number][], B: [number, number][]): boolean {
   return true;
 }
 
+function checkExplorer(world: WorldData, terrain: Terrain, obstacles: Obstacle[]): void {
+  const collider = new FootprintCollider(world.buildings, terrain, world.entrances);
+  collider.addObstacles(obstacles);
+  const player = new Player(new THREE.PerspectiveCamera(), collider, terrain, new THREE.Scene());
+  const guide = new WalkGuide(player, new Walkways(world.paths, terrain, collider), () => {});
+  const pos = player.position;
+  const dt = 1 / 24;
+  const start = destinations[0];
+  player.teleport(start.e, start.n, start.yaw);
+  player.update(0);
+  assert(player.character.root.visible, "Explorer should start in third person");
+  // Follow real inputs, not just graph connectivity. Collision, drift or a tight
+  // turn at a junction can leave the player stranded on an otherwise valid path.
+  for (let i = 1; i <= destinations.length; i++) {
+    const stop = destinations[i % destinations.length];
+    assert(guide.start(stop.e, stop.n, stop.name), `No walk to ${stop.name}`);
+    const budget = guide.remaining + 10;
+    for (let t = 0; guide.active && t < budget; t += dt) {
+      player.update(dt, guide.steer(dt, { sprint: i % 2 === 0 }));
+    }
+    assert(!guide.active && Math.hypot(pos.x - stop.e, -pos.z - stop.n) < 1, `Stranded walking to ${stop.name}`);
+  }
+
+  player.teleport(start.e, start.n, start.yaw);
+  const y = pos.y;
+  player.update(dt, { jump: true });
+  assert(pos.y > y && !player.grounded && !player.toggleBike(), "Cannot mount in midair");
+  for (let i = 0; i < 24; i++) player.update(dt);
+  assert(player.grounded && Math.abs(pos.y - y) < 0.01, "Jump should land back on the path");
+
+  // Facing the narrow side of the sign at full cycling speed must not tunnel through it.
+  player.teleport(SIGN[0] + 6 * Math.sin(SIGN_YAW), SIGN[1] - 6 * Math.cos(SIGN_YAW), SIGN_YAW);
+  assert(player.toggleBike());
+  for (let i = 0; i < 10; i++) player.update(0.1, { forward: 1, sprint: true });
+  const depth = (pos.x - SIGN[0]) * Math.sin(SIGN_YAW) - (-pos.z - SIGN[1]) * Math.cos(SIGN_YAW);
+  assert(depth > 0.8 && depth < 2, "Bike must stop before the sign");
+  console.log(`Explorer: ${destinations.length} walks, jump and bike collision passed.`);
+}
+
 async function main() {
   const world = withA01Access(JSON.parse(fs.readFileSync(path.join(pubDir, "data/world.json"), "utf-8")) as WorldData);
   const terrain = await Terrain.load("/data/terrain.json");
   const scene = new THREE.Scene();
-  buildScene(scene, world, terrain, 1);
+  const obstacles = buildScene(scene, world, terrain, 1);
+  checkExplorer(world, terrain, obstacles);
 
   let totalMeshes = 0;
   let totalVerts = 0;

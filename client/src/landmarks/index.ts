@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { ParkingLot, WorldData } from "@wc/shared";
 import type { PavementIndex } from "../pavement";
+import type { Obstacle } from "../collision";
 import { Terrain } from "../terrain";
 import { buildCollegesLandmarks } from "./colleges";
 import { buildColumbiaNorthLandmarks } from "./columbiaNorth";
@@ -20,6 +21,7 @@ import { buildWestResidencesLandmarks } from "./westResidences";
 
 export interface LandmarkBuildResult {
   group: THREE.Group;
+  obstacles: Obstacle[];
   /** Building IDs replaced by bespoke 3D landmarks (skipped by generic extrusion). */
   handledIds: Set<string>;
   /** Individual building parts replaced by bespoke landmarks, keyed as `${buildingId}:${partIndex}`. */
@@ -123,5 +125,5 @@ export function buildLandmarks(
   // and both ION LRT stations across all 14 built districts (100% of campus).
   group.add(buildStreetscape(world, parking, pavement, terrain, maxAnisotropy));
 
-  return { group, handledIds, handledPartKeys, handledParkingIds };
+  return { group, handledIds, handledPartKeys, handledParkingIds, obstacles: ringRoadCore.obstacles };
 }

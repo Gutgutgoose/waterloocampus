@@ -2,10 +2,11 @@ import * as THREE from "three";
 import type { Building, Vec2, WorldData } from "@wc/shared";
 import { MASK_ALL_PATHS, MASK_WALKWAY, type PavementIndex } from "../pavement";
 import type { Terrain } from "../terrain";
+import type { Obstacle } from "../collision";
 import { distSqToRing, orientedRectRing, pointInRing, ringTerrainRange, type EastBuckets } from "./eastShared";
 import { isInRingRoadCore } from "./ringRoadCoreShared";
 import { PETER_RUSSELL_BOULDERS } from "./ringRoadCoreSE";
-import { DetailFrame, EGG, SIGN } from "./ringRoadDetails";
+import { DetailFrame, EGG, EGG_YAW, SIGN, SIGN_YAW } from "./ringRoadDetails";
 import nodes from "./ringRoadNodes.json";
 
 // Optional tags may be completely absent in a new extract.
@@ -123,7 +124,15 @@ export function buildCoreFurniture(
   terrain: Terrain,
   buckets: EastBuckets,
   trunks: Vec2[],
+  obstacles: Obstacle[] = [],
 ): Disc[] {
+  const block = (e: number, n: number, w: number, d: number, yaw: number, height: number) => {
+    obstacles.push({ footprint: orientedRectRing(e, n, w, d, yaw), maxY: terrain.heightAt(e, n) + height });
+  };
+  block(...SIGN, 9.23, 0.89, SIGN_YAW, 2.35);
+  block(...EGG, 3.5, 3.04, EGG_YAW, 2.6);
+  for (const [e, n] of trunks) block(e, n, 0.35, 0.35, 0, 3);
+  for (const [e, n, r] of PETER_RUSSELL_BOULDERS) block(e, n, r * 1.6, r * 1.6, 0, r * 2);
   const occupied: Disc[] = [[...SIGN, 4.7], [...EGG, 2.36], [-165.6, 242.5, 16.5]];
   for (const [e, n, radius] of PETER_RUSSELL_BOULDERS) occupied.push([e, n, radius]);
   for (const [e, n] of trunks) occupied.push([e, n, 0.55]);
@@ -159,6 +168,7 @@ export function buildCoreFurniture(
       else if (kind === "table") picnicTable(f);
       else if (kind === "bin") bin(f);
       else bench(f, item, w);
+      block(e, n, w, d, yaw, 1.15);
       const disc: Disc = [e, n, radius];
       occupied.push(disc);
       clearGrass.push(disc);

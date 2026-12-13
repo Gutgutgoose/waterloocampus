@@ -4,6 +4,8 @@ A walkable, stylised University of Waterloo campus in the browser. Three.js + Ty
 
 Inspired by [Stanford Simulator](https://stanfordsimulator.com).
 
+![A student in a gold hoodie walking past the Waterloo sign in the Arts Quad](docs/campus-explorer.jpg)
+
 ```
 client/   Vite + Three.js game (runs in the browser)
 server/   Node WebSocket game server (multiplayer, not wired to the client yet)
@@ -20,7 +22,26 @@ npm run dev:server   # game server at ws://localhost:8787
 npm run data         # re-fetch campus data from OpenStreetMap (needs Python + requests)
 ```
 
-Controls: click to walk, WASD to move, Shift to run, Space to jump, Esc to release the mouse.
+## Explore campus
+
+Start beside the Waterloo sign in the Arts Quad, or [start walking to Physics](http://localhost:5173/?tour=1)
+with the dev server running. Press **T** to walk to the next stop. The circuit links the sign,
+Physics, the MC Egg, Student Life Centre, Davis Centre and Engineering 7. Nearby simulated
+students follow the same campus paths.
+
+| Action | Controls |
+| --- | --- |
+| Walk or take over from Auto walk | WASD or arrow keys |
+| Run / jump | Hold Shift / press Space |
+| Look around / zoom | Drag or click to capture the mouse (Esc to release) / scroll |
+| Switch between third and first person | V |
+| Ride or dismount | B, then W to pedal and A/D to steer |
+| Change and save your outfit on this device | C |
+| Choose a destination or drop a pin, then walk or teleport | M |
+| Show controls | / |
+
+On touchscreens, drag the stick to walk, push it past the rim to run, swipe to look around
+and tap the arrow to jump.
 
 ## Ring Road details
 
@@ -31,11 +52,12 @@ and source credits. Run `npm run models` to build the standalone viewer at
 Open the [Arts Quad sign](http://localhost:5173/?pos=135.36,-108.45&yaw=1.32&pitch=-0.048&fp=1&overlay=0),
 [MC Egg fountain](http://localhost:5173/?pos=-21.64,133.55&yaw=0.433&pitch=-0.126&fp=1&overlay=0)
 or [bike parking near Physics](http://localhost:5173/?pos=69.64,-0.42&yaw=-0.32&pitch=-0.24&fp=1&overlay=0)
-with the dev server running. The sign and fountain are modelled from
+with the dev server running. These close-ups start in first person; press **V** to see your explorer.
+The sign and fountain are modelled from
 [UW's rendering](https://uwaterloo.ca/daily-bulletin/2020-08-20) and
 [Imprint's photo of Bruce Watson's Break](https://uwimprint.ca/the-sculptures-and-statues-across-campus/).
-Dimensions, orientations and parked bicycles are illustrative. Like the other district furniture,
-these are scenery; they do not change building collisions.
+Dimensions, orientations and parked bicycles are illustrative. The explorer and walking routes
+use the footprints of the sign, fountain and placed furniture to avoid obstacles.
 
 The checked-in `client/src/landmarks/ringRoadNodes.json` is a separate extract so updating furniture
 doesn't rewrite building or path data. To refresh, run this query in [Overpass Turbo](https://overpass-turbo.eu/):
